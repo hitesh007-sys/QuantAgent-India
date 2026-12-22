@@ -20,7 +20,7 @@ from typing import Optional
 
 import pandas as pd
 
-from ffn.volatility import predict_next_volatility
+from ffn.infer import predict_next_volatility
 
 K_STOP = 1.5     # stop distance, in units of expected daily range
 K_TARGET = 2.5   # target distance, in units of expected daily range

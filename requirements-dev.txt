@@ -1,0 +1,3 @@
+# For training, backtesting and exporting the neural network (not needed to run the web apps).
+-r requirements.txt
+torch

@@ -5,6 +5,8 @@ import time
 
 sys.path.append('tools')
 sys.path.append('agents')
+# Repo root, so `import ffn` works however the app was started (dashboard, chatbot, tests)
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from dotenv import load_dotenv
 from compute_indicators import load_stock, compute_indicators, interpret_indicators
@@ -77,13 +79,24 @@ def fallback(ticker):
         "potential_loss": 50,
         "support": 950.0,
         "resistance": 1100.0,
-        "trend": "sideways"
+        "trend": "sideways",
+        "indicators": {"RSI": "n/a", "MACD": "n/a"},
+        "risk_method": "support_resistance",
+        "expected_range_pct": None
     }
 
 # =====================
 # MAIN AGENT
 # =====================
-def run_decision_agent(ticker_name: str) -> dict:
+def run_decision_agent(ticker_name: str, risk_method: str = "support_resistance") -> dict:
+    """
+    risk_method:
+      "support_resistance" (default) - stop/target from the trend agent's support and
+                                       resistance lines (the original behaviour)
+      "volatility"                   - stop/target scaled by the FFN's volatility forecast
+                                       (ffn/risk_vol.py); falls back to support_resistance
+                                       if the forecast cannot be computed
+    """
     start = time.time()
 
     try:
@@ -149,12 +162,26 @@ def run_decision_agent(ticker_name: str) -> dict:
         # =====================
         entry_price = float(df['Close'].iloc[-1])
 
-        risk_data = compute_risk(
-            entry_price=entry_price,
-            direction=decision['decision'],
-            support=float(trend_data['support']),
-            resistance=float(trend_data['resistance'])
-        )
+        method_used = "support_resistance"
+        risk_data = None
+
+        if risk_method == "volatility":
+            try:
+                from ffn.infer import predict_next_volatility
+                from ffn.risk_vol import compute_risk_vol
+                expected_range = predict_next_volatility(df)
+                risk_data = compute_risk_vol(entry_price, decision['decision'], expected_range)
+                method_used = "volatility"
+            except Exception:
+                risk_data = None          # fall back to the original method below
+
+        if risk_data is None:
+            risk_data = compute_risk(
+                entry_price=entry_price,
+                direction=decision['decision'],
+                support=float(trend_data['support']),
+                resistance=float(trend_data['resistance'])
+            )
 
         # =====================
         # FINAL RESULT
@@ -173,7 +200,10 @@ def run_decision_agent(ticker_name: str) -> dict:
             "potential_loss": float(risk_data.get("potential_loss", 0)),
             "support": float(trend_data.get("support", entry_price * 0.95)),
             "resistance": float(trend_data.get("resistance", entry_price * 1.05)),
-            "trend": trend_data.get("trend", "unknown")
+            "trend": trend_data.get("trend", "unknown"),
+            "indicators": indicators,
+            "risk_method": method_used,
+            "expected_range_pct": risk_data.get("expected_range_pct")
         }
 
     except Exception as e:
