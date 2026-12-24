@@ -1,0 +1,36 @@
+name: Refresh market data
+
+on:
+  schedule:
+    - cron: "30 11 * * 1-5"   # 17:00 IST on weekdays, after the NSE close
+  workflow_dispatch:           # lets you run it by hand from the Actions tab
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install download tools
+        run: pip install yfinance pandas
+
+      - name: Download latest prices
+        run: python tools/fetch_data.py
+
+      - name: Check the files are valid and recent
+        run: python tools/validate_data.py
+
+      - name: Commit if anything changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data
+          git diff --cached --quiet || git commit -m "Refresh market data $(date -u +%F)"
+          git push

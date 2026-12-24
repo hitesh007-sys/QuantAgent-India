@@ -77,10 +77,10 @@ Reply with ONLY the ticker name like: RELIANCE
 If no stock is mentioned reply with: NONE
 """
     response = client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
+        model="openai/gpt-oss-120b", extra_body={"reasoning_effort": "low"},
         messages=[{"role": "user", "content": prompt}],
         temperature=0,
-        max_tokens=20
+        max_tokens=1024
     )
     ticker = response.choices[0].message.content.strip().upper()
 
@@ -104,6 +104,11 @@ def format_chat_response(result: dict) -> str:
         else "⚠️" if result['risk_level'] == "Medium"
         else "🚨"
     )
+
+    range_line = ""
+    if result.get("risk_method") == "volatility" and result.get("expected_range_pct"):
+        range_line = (f"\n- Expected daily range: {result['expected_range_pct']}% "
+                      f"(neural-network forecast, next 3 days)")
 
     response = f"""
 {emoji} **{result['ticker']} Analysis**
@@ -130,7 +135,7 @@ def format_chat_response(result: dict) -> str:
 - Support: ₹{result['support']}
 - Resistance: ₹{result['resistance']}
 - RSI: {result['indicators']['RSI']}
-- MACD: {result['indicators']['MACD']}
+- MACD: {result['indicators']['MACD']}{range_line}
 
 *Disclaimer: This is for educational purposes only. Not financial advice.*
 """
@@ -167,7 +172,16 @@ with st.sidebar:
         st.write(f"• {stock}")
 
     st.divider()
+    risk_choice = st.radio(
+        "Stop-loss / take-profit method",
+        ["Support / Resistance", "Volatility-scaled (FFN)"],
+        help="Volatility-scaled sizes the stop and target from a neural-network "
+             "forecast of the stock's daily range."
+    )
+    st.divider()
     st.caption("Powered by Groq LLM + QuantAgent")
+
+risk_method = "volatility" if risk_choice.startswith("Volatility") else "support_resistance"
 
 # Initialize chat history
 if "messages" not in st.session_state:
@@ -227,7 +241,7 @@ Please mention a specific stock like:
         else:
             with st.spinner(f"Analyzing {ticker}... this takes about 20 seconds"):
                 try:
-                    result = run_decision_agent(ticker)
+                    result = run_decision_agent(ticker, risk_method=risk_method)
                     response = format_chat_response(result)
                     st.markdown(response)
                 except Exception as e:

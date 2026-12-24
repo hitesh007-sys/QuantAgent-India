@@ -1,0 +1,8 @@
+# The dashboard's cards and charts are designed for a dark page. Without this the
+# page follows each visitor's browser theme and looks different (and cards can be hard to read).
+[theme]
+base = "dark"
+primaryColor = "#22c55e"
+backgroundColor = "#0e1117"
+secondaryBackgroundColor = "#161b22"
+textColor = "#ffffff"

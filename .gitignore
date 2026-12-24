@@ -12,3 +12,8 @@ __pycache__/
 
 # MacOS hidden files
 .DS_Store
+# Streamlit secrets (never commit)
+.streamlit/secrets.toml
+
+# Generated chart images
+charts/
