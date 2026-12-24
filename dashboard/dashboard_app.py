@@ -1,320 +1,759 @@
-import sys
 import os
-import time
+import sys
 
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.append(ROOT)
+os.chdir(ROOT)  # the agents read data/<TICKER>_daily.csv relative to the repo root
 
-import streamlit as st
-import plotly.graph_objects as go
+import numpy as np
 import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
 import ta
-import yfinance as yf
-import requests
+from plotly.subplots import make_subplots
 
-from agents.decision_agent import run_decision_agent
+st.set_page_config(page_title="QuantAgent India", page_icon="📈", layout="wide",
+                   initial_sidebar_state="collapsed")
 
-st.set_page_config(page_title="QuantAgent India", page_icon="📈", layout="wide")
+# The AI agents need a Groq key. If it is missing, the rest of the dashboard still works.
+try:
+    from agents.decision_agent import run_decision_agent
+    AGENT_ERROR = None
+except Exception as e:  # noqa: BLE001
+    run_decision_agent = None
+    AGENT_ERROR = str(e)
 
-# =====================
-# 🎨 DARK UI
-# =====================
+
+UP, DOWN, ACCENT, MUTED = "#22c55e", "#ef4444", "#3b82f6", "#8b98b8"
+
+STOCKS = {
+    "RELIANCE": "Energy", "TCS": "IT", "INFY": "IT", "HDFCBANK": "Banking",
+    "ICICIBANK": "Banking", "HINDUNILVR": "FMCG", "SBIN": "Banking",
+    "BHARTIARTL": "Telecom", "WIPRO": "IT", "LT": "Infrastructure",
+    "ADANIENT": "Conglomerate", "KOTAKBANK": "Banking", "AXISBANK": "Banking",
+    "HCLTECH": "IT", "ITC": "FMCG", "SUNPHARMA": "Pharma", "MARUTI": "Auto",
+    "BAJFINANCE": "Financials", "TECHM": "IT", "TITAN": "Consumer",
+    "ULTRACEMCO": "Cement", "NESTLEIND": "FMCG", "POWERGRID": "Power",
+    "ONGC": "Energy", "NTPC": "Power",
+}
+
+# =====================================================================
+# STYLE
+# =====================================================================
 st.markdown("""
 <style>
-body { background-color: #0e1117; color: white; }
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+html, body, [class*="css"], .stApp { font-family: 'Inter', system-ui, sans-serif; }
+.stApp { background: radial-gradient(1200px 600px at 10% -10%, #14234a 0%, #0a1020 55%, #070b16 100%); }
+#MainMenu, footer, header[data-testid="stHeader"], [data-testid="stSidebar"],
+[data-testid="collapsedControl"] { display: none !important; }
+.block-container { padding: 0.9rem 1.4rem 2rem 1.4rem; max-width: 100%; }
 
-.card {
-    background-color: #161b22;
-    padding: 20px;
-    border-radius: 12px;
-    text-align: center;
-    margin-bottom: 12px;
+div[data-testid="stVerticalBlockBorderWrapper"]:has(> div > div[data-testid="stVerticalBlock"] > div[data-testid="element-container"]:first-child > div[data-testid="stMarkdown"] .cm) {
+    background: rgba(15, 24, 48, 0.78); border: 1px solid #1e2a4a !important;
+    border-radius: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.25);
 }
-/* explicit colours so the cards stay readable in both light and dark browser themes */
-.card h4, .card h2 { color: #ffffff; }
-.card .sub { color: #9ca3af; margin: 0; font-size: 14px; }
+.cm { display:none; }
+.brand { display:flex; align-items:center; gap:12px; }
+.brand .name { font-size: 22px; font-weight: 700; letter-spacing:.3px; color:#fff; line-height:1.1; }
+.brand .name span { color: #3b82f6; }
+.brand .tag { font-size: 12px; color: #8b98b8; }
+.pill { display:inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight:600;
+        border:1px solid #26345a; background:#0f1a36; color:#c7d2ee; margin-right:6px; }
+.pill.up { color:#22c55e; border-color:#14532d; background:#0b2a1a; }
+.pill.down { color:#ef4444; border-color:#7f1d1d; background:#2a0f12; }
+.pill.warn { color:#f59e0b; border-color:#78501a; background:#2a1d0b; }
+.status { text-align:right; color:#8b98b8; font-size: 13px; padding-top: 6px; }
+.dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
 
-.buy-box {
-    background: linear-gradient(135deg, #16a34a, #22c55e);
-    padding: 25px;
-    border-radius: 12px;
-    text-align: center;
-}
+.tile { background: rgba(15,24,48,.78); border:1px solid #1e2a4a; border-radius:14px;
+        padding: 12px 16px; display:flex; justify-content:space-between; align-items:center; min-height:84px; }
+.tile .lab { color:#8b98b8; font-size:12px; font-weight:600; letter-spacing:.4px; text-transform:uppercase; }
+.tile .val { color:#fff; font-size:22px; font-weight:700; margin-top:2px; }
+.tile .sub { font-size:13px; font-weight:600; }
 
-.sell-box {
-    background: linear-gradient(135deg, #dc2626, #ef4444);
-    padding: 25px;
-    border-radius: 12px;
-    text-align: center;
-}
+.h { color:#fff; font-size:16px; font-weight:700; margin: 0 0 6px 0; }
+.sm { color:#8b98b8; font-size:12px; }
+.price { color:#fff; font-size:32px; font-weight:700; line-height:1.1; }
+.kv { display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid #1a2547; font-size:13px; }
+.kv span:first-child { color:#8b98b8; } .kv span:last-child { color:#e5ebfa; font-weight:600; }
+.verdict { border-radius:12px; padding:14px 16px; text-align:center; color:#fff; font-weight:700; font-size:22px; }
+.verdict.buy { background:linear-gradient(135deg,#15803d,#22c55e); }
+.verdict.sell { background:linear-gradient(135deg,#b91c1c,#ef4444); }
+.verdict small { display:block; font-weight:500; font-size:12px; opacity:.9; }
+.lvl { display:flex; justify-content:space-between; padding:8px 12px; border-radius:10px; margin:6px 0;
+       font-size:13px; font-weight:600; color:#fff; }
+.lvl.tp { background:#0b2a1a; border:1px solid #14532d; } .lvl.en { background:#121c3a; border:1px solid #26345a; }
+.lvl.sl { background:#2a0f12; border:1px solid #7f1d1d; }
+.agent { background:#0f1a36; border:1px solid #1e2a4a; border-radius:12px; padding:14px; height:100%; }
+.agent .t { color:#fff; font-weight:700; font-size:14px; } .agent .r { color:#8b98b8; font-size:11px; margin-bottom:8px; }
+.agent p { color:#c7d2ee; font-size:13px; margin:4px 0; }
+.mover { display:flex; justify-content:space-between; padding:7px 4px; border-bottom:1px solid #1a2547; font-size:13px; color:#e5ebfa; }
+.flow { color:#8b98b8; font-size:12px; text-align:center; margin: 4px 0 10px 0; }
+
+/* radios as pills */
+div[role="radiogroup"] { gap: 6px; flex-wrap: wrap; }
+div[role="radiogroup"] label { background:#0f1a36; border:1px solid #1e2a4a; border-radius:999px; padding: 2px 12px; }
+div[role="radiogroup"] label > div:first-child { display:none; }
+div[role="radiogroup"] label p { font-size: 13px; color:#c7d2ee; }
+div[role="radiogroup"] label:has(input:checked) { background:#1d4ed8; border-color:#3b82f6; }
+div[role="radiogroup"] label:has(input:checked) p { color:#fff; font-weight:600; }
+button[kind="primary"] { background: linear-gradient(135deg,#2563eb,#3b82f6); border:0; font-weight:700; }
+.stTabs [data-baseweb="tab"] { font-weight:600; }
+.hero { font-size: 46px; font-weight: 800; line-height: 1.1; color:#fff; margin: 10px 0 14px 0; letter-spacing:-.5px; }
+.hero span { background: linear-gradient(90deg,#3b82f6,#22c55e); -webkit-background-clip:text; background-clip:text; color:transparent; }
+.lead { color:#a9b6d3; font-size:16px; line-height:1.6; margin-bottom:18px; max-width:560px; }
+.heroCard { background: rgba(15,24,48,.85); border:1px solid #1e2a4a; border-radius:16px; padding:16px 18px; box-shadow:0 10px 40px rgba(37,99,235,.18); }
+.stat { background: rgba(15,24,48,.78); border:1px solid #1e2a4a; border-radius:14px; padding:14px 16px; text-align:center; }
+.stat .big { color:#fff; font-size:26px; font-weight:800; }
+.sec { color:#fff; font-size:24px; font-weight:800; margin: 34px 0 12px 0; }
+.feat, .step { background: rgba(15,24,48,.78); border:1px solid #1e2a4a; border-radius:14px; padding:16px; height:100%; min-height:150px; margin-bottom:10px; }
+.feat .ico { font-size:24px; } .feat .ft, .step .ft { color:#fff; font-weight:700; font-size:15px; margin:6px 0 4px 0; }
+.fx { color:#a9b6d3; font-size:13px; line-height:1.5; }
+.step .num { width:28px; height:28px; border-radius:50%; background:#1d4ed8; color:#fff; font-weight:700; display:flex; align-items:center; justify-content:center; }
+.foot { text-align:center; color:#8b98b8; font-size:12px; margin-top:26px; line-height:1.7; }
+.foot a { color:#60a5fa; }
 </style>
 """, unsafe_allow_html=True)
 
-# =====================
-# HEADER
-# =====================
-st.markdown("""
-<h1>📈 QuantAgent India</h1>
-<p style='color: #9ca3af; font-size: 18px;'>
-ML Stock Analysis<br>
-Submitted by Group-13
-</p>
-""", unsafe_allow_html=True)
 
-# =====================
-# TELEGRAM
-# =====================
-def send_telegram_alert(message):
-    # Credentials come from Streamlit secrets (never from the source code).
-    # Alerts stay off unless both TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set.
+# =====================================================================
+# DATA
+# =====================================================================
+def _read_csv(ticker):
+    df = pd.read_csv(os.path.join(ROOT, "data", f"{ticker}_daily.csv"))
+    df = df[~df.iloc[:, 0].isin(["Price", "Ticker", "Date"])]
+    df.columns = ["Date", "Close", "High", "Low", "Open", "Volume"]
+    df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
+    for c in ["Open", "High", "Low", "Close", "Volume"]:
+        df[c] = pd.to_numeric(df[c], errors="coerce")
+    return df.dropna().set_index("Date").sort_index()
+
+
+@st.cache_data(show_spinner=False)
+def load_all():
+    return {t: _read_csv(t) for t in STOCKS}
+
+
+@st.cache_data(show_spinner=False)
+def forecast_all():
+    """Neural-network expected daily range (% of price) for every stock."""
+    out = {}
     try:
-        BOT_TOKEN = st.secrets["TELEGRAM_BOT_TOKEN"]
-        CHAT_ID = st.secrets["TELEGRAM_CHAT_ID"]
-
-        url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-
-        requests.post(url, data={"chat_id": CHAT_ID, "text": message}, timeout=3)
-    except Exception:
+        from ffn.infer import predict_next_volatility
+        for t, df in load_all().items():
+            out[t] = float(predict_next_volatility(df)) * 100
+    except Exception:  # noqa: BLE001
         pass
+    return out
 
-# =====================
-# LOAD DATA (FIXED)
-# =====================
-def load_stock_data(ticker, timeframe):
+
+DATA = load_all()
+FFN = forecast_all()
+LAST_DATE = max(df.index[-1] for df in DATA.values())
+
+rows = []
+for t, df in DATA.items():
+    c = df["Close"]
+    rows.append({"Ticker": t, "Sector": STOCKS[t], "Price": c.iloc[-1],
+                 "Chg": (c.iloc[-1] / c.iloc[-2] - 1) * 100,
+                 "Trend": [float(v) for v in c.tail(30)],
+                 "Turnover": float(df["Volume"].iloc[-1] * c.iloc[-1]),
+                 "ExpRange": FFN.get(t, np.nan)})
+SNAP = pd.DataFrame(rows).set_index("Ticker")
+
+# equal-weight index of the 25 stocks
+closes = pd.DataFrame({t: df["Close"] for t, df in DATA.items()}).ffill().tail(120)
+INDEX = (closes / closes.iloc[0]).mean(axis=1) * 100
+INDEX_CHG = (INDEX.iloc[-1] / INDEX.iloc[-2] - 1) * 100
+
+
+def inr(x):
+    return f"₹{x:,.2f}"
+
+
+def spark(vals, color, w=110, h=36):
+    vals = list(vals)
+    lo, hi = min(vals), max(vals)
+    pts = " ".join(f"{i * w / (len(vals) - 1):.1f},{h - 3 - (v - lo) / (hi - lo + 1e-9) * (h - 6):.1f}"
+                   for i, v in enumerate(vals))
+    return (f"<svg width='{w}' height='{h}' viewBox='0 0 {w} {h}'><polyline fill='none' stroke='{color}' "
+            f"stroke-width='1.8' stroke-linejoin='round' points='{pts}'/></svg>")
+
+
+def tone(x):
+    return UP if x >= 0 else DOWN
+
+
+# =====================================================================
+# STATE
+# =====================================================================
+st.session_state.setdefault("view", "home")
+st.session_state.setdefault("res", {})
+
+
+def go_dashboard(pick=None):
+    st.session_state["view"] = "dashboard"
+    if pick:
+        st.session_state["pick_init"] = pick
+
+
+def go_home():
+    st.session_state["view"] = "home"
+
+
+if st.session_state["view"] == "dashboard":
+    # widget state is dropped while the landing page is shown, so restore the stock from plain keys
+    if "pick_init" in st.session_state:
+        st.session_state["pick"] = st.session_state.pop("pick_init")
+    elif "pick" not in st.session_state:
+        st.session_state["pick"] = st.session_state.get("last_pick", "RELIANCE")
+
+
+def on_watchlist_pick():
+    sel = st.session_state["wl"]["selection"]["rows"]
+    names = st.session_state.get("wl_names", [])
+    if sel and sel[0] < len(names):
+        st.session_state["pick"] = names[sel[0]]
+
+
+def render_tiles():
+    adv = int((SNAP["Chg"] >= 0).sum())
+    dec = len(SNAP) - adv
+    best = SNAP["Chg"].idxmax()
+    vol_top = SNAP["ExpRange"].idxmax() if SNAP["ExpRange"].notna().any() else None
+    t1, t2, t3, t4 = st.columns(4)
+    t1.markdown(f"""<div class='tile'><div><div class='lab'>QA-25 index (equal-weight)</div>
+    <div class='val'>{INDEX.iloc[-1]:,.2f}</div>
+    <div class='sub' style='color:{tone(INDEX_CHG)}'>{INDEX_CHG:+.2f}% today</div></div>
+    {spark(INDEX.tail(60), tone(INDEX_CHG))}</div>""", unsafe_allow_html=True)
+    t2.markdown(f"""<div class='tile'><div><div class='lab'>Market breadth</div>
+    <div class='val'><span style='color:{UP}'>{adv}▲</span> <span style='color:{DOWN}'>{dec}▼</span></div>
+    <div class='sub' style='color:{MUTED}'>advancers vs decliners</div></div>
+    <div style='width:110px;height:10px;border-radius:6px;background:{DOWN};overflow:hidden'>
+    <div style='width:{adv / len(SNAP) * 100:.0f}%;height:100%;background:{UP}'></div></div></div>""",
+                unsafe_allow_html=True)
+    t3.markdown(f"""<div class='tile'><div><div class='lab'>Top gainer</div>
+    <div class='val'>{best}</div><div class='sub' style='color:{UP}'>{SNAP.loc[best, 'Chg']:+.2f}% · {inr(SNAP.loc[best, 'Price'])}</div></div>
+    {spark(SNAP.loc[best, 'Trend'], UP)}</div>""", unsafe_allow_html=True)
+    if vol_top:
+        t4.markdown(f"""<div class='tile'><div><div class='lab'>Most volatile ahead (FFN)</div>
+    <div class='val'>{vol_top}</div><div class='sub' style='color:#f59e0b'>±{SNAP.loc[vol_top, 'ExpRange']:.2f}% expected daily range</div></div>
+    {spark(SNAP.loc[vol_top, 'Trend'], '#f59e0b')}</div>""", unsafe_allow_html=True)
+
+
+def heatmap_fig(height=330):
+    hm = SNAP.reset_index()
+    hm["Name"] = hm["Ticker"] + "<br>" + hm["Chg"].map(lambda v: f"{v:+.2f}%")
+    fig3 = px.treemap(hm, path=["Sector", "Name"], values="Turnover", color="Chg",
+                      color_continuous_scale=[(0, "#b91c1c"), (0.5, "#1e293b"), (1, "#15803d")],
+                      range_color=(-3, 3))
+    fig3.update_traces(textinfo="label", hoverinfo="label", marker_line_width=1, marker_line_color="#0a1020")
+    fig3.update_layout(height=height, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="rgba(0,0,0,0)",
+                       coloraxis_showscale=False)
+    return fig3
+
+def mover_rows(frame, kind="chg", n=6):
+    out = ""
+    for t, r_ in frame.head(n).iterrows():
+        val = f"{r_['Chg']:+.2f}%" if kind == "chg" else f"₹{r_['Turnover'] / 1e7:,.0f} Cr"
+        col = tone(r_["Chg"]) if kind == "chg" else "#e5ebfa"
+        out += f"<div class='mover'><span>{t}</span><span style='color:{col};font-weight:600'>{val}</span></div>"
+    return out
+
+
+
+def candles_svg(df, n=34, w=520, h=250):
+    d = df.tail(n)
+    hi, lo = d["High"].max(), d["Low"].min()
+    pad = 14
+    y = lambda v: pad + (hi - v) / (hi - lo + 1e-9) * (h - 2 * pad)
+    step = w / n
+    parts = []
+    for i, (_, r) in enumerate(d.iterrows()):
+        x = step * i + step / 2
+        col = UP if r["Close"] >= r["Open"] else DOWN
+        top, bot = y(max(r["Open"], r["Close"])), y(min(r["Open"], r["Close"]))
+        parts.append(f"<line x1='{x:.1f}' y1='{y(r['High']):.1f}' x2='{x:.1f}' y2='{y(r['Low']):.1f}' stroke='{col}' stroke-width='1.4'/>"
+                     f"<rect x='{x - step * 0.32:.1f}' y='{top:.1f}' width='{step * 0.64:.1f}' height='{max(bot - top, 1.5):.1f}' fill='{col}' rx='1'/>")
+    return f"<svg viewBox='0 0 {w} {h}' width='100%' style='display:block'>{''.join(parts)}</svg>"
+
+
+def feature_card(icon, title, text):
+    return (f"<div class='feat'><div class='ico'>{icon}</div><div class='ft'>{title}</div>"
+            f"<div class='fx'>{text}</div></div>")
+
+
+def step_card(n, title, text):
+    return (f"<div class='step'><div class='num'>{n}</div><div class='ft'>{title}</div>"
+            f"<div class='fx'>{text}</div></div>")
+
+
+def render_landing():
+    n1, n2 = st.columns([4, 1.3])
+    n1.markdown("""<div class='brand'><svg width='42' height='42' viewBox='0 0 42 42'><rect width='42' height='42' rx='10' fill='#1d4ed8'/>
+<g stroke='#fff' stroke-width='2' stroke-linecap='round'><line x1='12' y1='9' x2='12' y2='33'/><line x1='21' y1='13' x2='21' y2='30'/><line x1='30' y1='7' x2='30' y2='26'/></g>
+<rect x='9' y='15' width='6' height='10' fill='#22c55e'/><rect x='18' y='18' width='6' height='8' fill='#ef4444'/><rect x='27' y='11' width='6' height='10' fill='#22c55e'/></svg>
+<div><div class='name'>Quant<span>Agent</span> India</div><div class='tag'>Multi-agent AI analysis · 25 NSE stocks</div></div></div>""",
+                unsafe_allow_html=True)
+    n2.button("Open dashboard →", on_click=go_dashboard, key="nav_open", use_container_width=True)
+
+    st.write("")
+    h1, h2 = st.columns([1.15, 1], gap="large")
+    with h1:
+        st.markdown("<span class='pill'>Group 13 · Academic project</span>", unsafe_allow_html=True)
+        st.markdown("<div class='hero'>Four AI agents.<br><span>One clear call</span> on 25 NSE stocks.</div>"
+                    "<div class='lead'>QuantAgent India reads indicators, trends and risk, then an LLM explains a BUY or SELL "
+                    "decision in plain English. Stop-loss and take-profit are sized by a neural network that forecasts how much "
+                    "each stock is likely to move.</div>", unsafe_allow_html=True)
+        k1, k2 = st.columns([1.4, 1])
+        sel = k1.selectbox("Try a stock", list(STOCKS), key="land_pick", label_visibility="collapsed")
+        k2.button("Analyse it →", type="primary", on_click=go_dashboard, args=(sel,), key="hero_open",
+                  use_container_width=True)
+        st.caption("Pick any stock and jump straight into its chart and AI analysis.")
+    with h2:
+        rel = DATA["RELIANCE"]
+        chg = SNAP.loc["RELIANCE", "Chg"]
+        st.markdown(f"<div class='heroCard'><div style='display:flex;justify-content:space-between;align-items:baseline'>"
+                    f"<div><span class='h' style='font-size:18px'>RELIANCE</span> <span class='sm'>· last 34 sessions</span></div>"
+                    f"<div style='color:{tone(chg)};font-weight:700'>{inr(rel['Close'].iloc[-1])} &nbsp;{chg:+.2f}%</div></div>"
+                    f"{candles_svg(rel)}"
+                    f"<div class='sm' style='margin-top:6px'>Entry, stop-loss and take-profit lines appear on this chart after you run the AI analysis.</div></div>",
+                    unsafe_allow_html=True)
+
+    st.write("")
+    s1, s2, s3, s4 = st.columns(4)
+    for col, big, lab in ((s1, "25", "NSE stocks covered"), (s2, "4", "specialised AI agents"),
+                          (s3, "3,525", "trades in our backtest"),
+                          (s4, "22.8% vs 33.6%", "stop-outs: neural-network stops vs fixed stops")):
+        col.markdown(f"<div class='stat'><div class='big'>{big}</div><div class='sm'>{lab}</div></div>", unsafe_allow_html=True)
+
+    # ---- market highlights ----
+    st.markdown(f"<div class='sec'>Market highlights <span class='sm'>· last close {LAST_DATE:%d %b %Y}</span></div>", unsafe_allow_html=True)
+    render_tiles()
+    st.write("")
+    m1, m2, m3 = st.columns([1.6, 1, 1], gap="small")
+    with m1:
+        with st.container(border=True):
+            st.markdown("<i class='cm'></i><div class='h'>Sector heatmap <span class='sm'>· colour = today's change</span></div>", unsafe_allow_html=True)
+            st.plotly_chart(heatmap_fig(300), use_container_width=True)
+    with m2:
+        with st.container(border=True):
+            st.markdown("<i class='cm'></i><div class='h'>Top gainers</div>", unsafe_allow_html=True)
+            st.markdown(mover_rows(SNAP.sort_values("Chg", ascending=False), n=8), unsafe_allow_html=True)
+    with m3:
+        with st.container(border=True):
+            st.markdown("<i class='cm'></i><div class='h'>Top losers</div>", unsafe_allow_html=True)
+            st.markdown(mover_rows(SNAP.sort_values("Chg"), n=8), unsafe_allow_html=True)
+
+    # ---- how it works ----
+    st.markdown("<div class='sec'>How it works</div>", unsafe_allow_html=True)
+    w1, w2, w3, w4 = st.columns(4)
+    w1.markdown(step_card("1", "Indicator Agent", "Reads RSI, MACD, ROC, Stochastic and Williams %R from recent prices."), unsafe_allow_html=True)
+    w2.markdown(step_card("2", "Trend Agent", "Finds support, resistance and the direction of the trend."), unsafe_allow_html=True)
+    w3.markdown(step_card("3", "Risk Agent", "Sets stop-loss and take-profit, from support/resistance or a neural-network volatility forecast."), unsafe_allow_html=True)
+    w4.markdown(step_card("4", "Decision Agent", "An LLM (Llama 3.3 70B on Groq) weighs all reports and explains a BUY or SELL in plain language."), unsafe_allow_html=True)
+
+    # ---- features ----
+    st.markdown("<div class='sec'>Features</div>", unsafe_allow_html=True)
+    f = [("🧠", "Neural-network volatility", "A feed-forward network forecasts each stock's expected daily range for the next 3 days, and sizes stops to match."),
+         ("📈", "Interactive charts", "Candlesticks with zoom and pan, 1M to All ranges, daily or weekly bars, plus SMA, Bollinger, RSI, MACD and volume."),
+         ("🎚", "What-if and position sizing", "Drag the stop-loss and take-profit sliders and watch the chart and risk/reward update. See how many shares fit your risk limit."),
+         ("⚖", "Compare stocks", "Rebase up to four stocks to 100 and compare return, volatility and drawdown side by side."),
+         ("🗺", "Heatmap and movers", "See which sectors and stocks are moving today at a glance."),
+         ("🧪", "Tested honestly", "A 3,525-trade walk-forward backtest. The direction model showed no edge, so the neural network is used for risk, not for predicting price.")]
+    for row in (f[:3], f[3:]):
+        cols = st.columns(3, gap="small")
+        for c, (i_, t_, x_) in zip(cols, row):
+            c.markdown(feature_card(i_, t_, x_), unsafe_allow_html=True)
+
+    # ---- call to action + footer ----
+    st.write("")
+    _, mid, _ = st.columns([1, 1.2, 1])
+    mid.button("Open the dashboard →", type="primary", on_click=go_dashboard, key="cta_open", use_container_width=True)
+    st.markdown("<div class='foot'>Group 13 academic project · "
+                "<a href='https://github.com/hitesh007-sys/QuantAgent-India' target='_blank'>GitHub</a><br>"
+                f"Prices come from the project's data files (last close {LAST_DATE:%d %b %Y}). "
+                "For education only. Not investment advice.</div>", unsafe_allow_html=True)
+
+
+def groq_diagnose_uncached():
+    """Send a tiny request to Groq and return the error text, or None if it works."""
     try:
-        interval = "1d" if timeframe == "Daily" else "1wk"
+        from groq import Groq
+        try:
+            key = st.secrets["GROQ_API_KEY"]
+        except Exception:  # noqa: BLE001
+            key = os.getenv("GROQ_API_KEY")
+        if not key:
+            return "no GROQ_API_KEY found (check .streamlit/secrets.toml)"
+        Groq(api_key=key).chat.completions.create(
+            model="openai/gpt-oss-120b", extra_body={"reasoning_effort": "low"}, messages=[{"role": "user", "content": "hi"}], max_tokens=1024)
+        return None
+    except Exception as e:  # noqa: BLE001
+        return f"{type(e).__name__}: {str(e)[:300]}"
 
-        # Try yfinance first
-        df = yf.download(f"{ticker}.NS", period="3mo", interval=interval, progress=False)
 
-        if df is not None and not df.empty:
-            df = df[['Open','High','Low','Close','Volume']]
-            df.dropna(inplace=True)
-            return df
+groq_diagnose = st.cache_data(ttl=60, show_spinner=False)(groq_diagnose_uncached)
 
-    except:
-        pass
 
-    # =====================
-    # 🔥 CSV FALLBACK FIXED
-    # =====================
-    try:
-        file_path = f"data/{ticker}_daily.csv"
+def usable(r):
+    return bool(r) and not str(r.get("reasoning", "")).startswith("Fallback")
 
-        df = pd.read_csv(file_path)
 
-        # ❌ REMOVE BAD ROWS
-        df = df[~df.iloc[:, 0].isin(["Price", "Ticker", "Date"])]
+if st.session_state["view"] == "home":
+    render_landing()
+    st.stop()
 
-        # ✅ RENAME COLUMNS PROPERLY
-        df.columns = ["Date", "Close", "High", "Low", "Open", "Volume"]
+# =====================================================================
+# TOP BAR
+# =====================================================================
+c1, c2, c3h, c3 = st.columns([1.6, 2.2, 0.7, 1.9])
+with c1:
+    st.markdown("""
+<div class='brand'>
+<svg width='42' height='42' viewBox='0 0 42 42'><rect width='42' height='42' rx='10' fill='#1d4ed8'/>
+<g stroke='#fff' stroke-width='2' stroke-linecap='round'><line x1='12' y1='9' x2='12' y2='33'/><line x1='21' y1='13' x2='21' y2='30'/><line x1='30' y1='7' x2='30' y2='26'/></g>
+<rect x='9' y='15' width='6' height='10' fill='#22c55e'/><rect x='18' y='18' width='6' height='8' fill='#ef4444'/><rect x='27' y='11' width='6' height='10' fill='#22c55e'/></svg>
+<div><div class='name'>Quant<span>Agent</span> India</div>
+<div class='tag'>Multi-agent AI analysis · 25 NSE stocks</div></div></div>""", unsafe_allow_html=True)
+with c2:
+    st.selectbox("Search stock", list(STOCKS), key="pick", label_visibility="collapsed",
+                 placeholder="Search a stock…")
+with c3h:
+    st.button("🏠 Home", on_click=go_home, key="home_btn", use_container_width=True)
+with c3:
+    age = (pd.Timestamp.today().normalize() - LAST_DATE.normalize()).days
+    color, label = ("#22c55e", "Data up to date") if age <= 4 else ("#f59e0b", "Delayed data")
+    st.markdown(f"<div class='status'><span class='dot' style='background:{color}'></span>{label} · "
+                f"last close {LAST_DATE:%d %b %Y} &nbsp;|&nbsp; Group 13</div>", unsafe_allow_html=True)
 
-        # ✅ FIX DATE
-        df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
+ticker = st.session_state["pick"]
+st.session_state["last_pick"] = ticker
 
-        # ✅ CONVERT NUMBERS
-        for col in ["Open", "High", "Low", "Close", "Volume"]:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
+# =====================================================================
+# MARKET STRIP
+# =====================================================================
+render_tiles()
 
-        df.dropna(inplace=True)
-        df.set_index("Date", inplace=True)
+st.write("")
 
-        # ✅ WEEKLY SUPPORT
-        if timeframe == "Weekly":
-            df = df.resample('W').agg({
-                'Open': 'first',
-                'High': 'max',
-                'Low': 'min',
-                'Close': 'last',
-                'Volume': 'sum'
-            }).dropna()
+# =====================================================================
+# MAIN: watchlist | chart | AI panel
+# =====================================================================
+left, center, right = st.columns([1.4, 3.0, 1.4], gap="small")
 
-        return df
+# ---------------- RIGHT: stock panel + AI analysis (filled first; chart reads its levels) -------------
+df_t = DATA[ticker]
+row = SNAP.loc[ticker]
+levels = None
+result = st.session_state["res"].get(ticker)
 
-    except Exception as e:
-        st.error(f"CSV error: {e}")
-        return pd.DataFrame()
+with right:
+    with st.container(border=True):
+        st.markdown(f"<i class='cm'></i><span class='pill'>{row['Sector']}</span><span class='pill'>NSE</span>", unsafe_allow_html=True)
+        st.markdown(f"<div class='h' style='font-size:20px;margin-top:6px'>{ticker}</div>"
+                    f"<div class='price'>{inr(row['Price'])}</div>"
+                    f"<div style='color:{tone(row['Chg'])};font-weight:600;margin-bottom:8px'>"
+                    f"{'▲' if row['Chg'] >= 0 else '▼'} {row['Chg']:+.2f}% today</div>", unsafe_allow_html=True)
+        yr = df_t.tail(252)
+        rsi_now = ta.momentum.RSIIndicator(df_t["Close"], 14).rsi().iloc[-1]
+        exp = f"±{row['ExpRange']:.2f}%" if not np.isnan(row["ExpRange"]) else "n/a"
+        st.markdown(
+            f"<div class='kv'><span>52-week high</span><span>{inr(yr['High'].max())}</span></div>"
+            f"<div class='kv'><span>52-week low</span><span>{inr(yr['Low'].min())}</span></div>"
+            f"<div class='kv'><span>RSI (14)</span><span>{rsi_now:.1f}</span></div>"
+            f"<div class='kv'><span>Volume</span><span>{df_t['Volume'].iloc[-1] / 1e5:,.1f} L</span></div>"
+            f"<div class='kv'><span>Expected daily range (FFN)</span><span>{exp}</span></div>",
+            unsafe_allow_html=True)
 
-# =====================
-# CHART
-# =====================
-def build_chart(df, levels=None):
-    fig = go.Figure()
+    with st.container(border=True):
+        st.markdown("<i class='cm'></i><div class='h'>🤖 AI analysis</div>", unsafe_allow_html=True)
+        method_label = st.radio("Stop-loss / take-profit method",
+                                ["Support / Resistance", "Volatility (FFN)"], label_visibility="collapsed",
+                                help="Support / Resistance: levels from the trend lines. Volatility (FFN): stop = 1.5x "
+                                     "and target = 2.5x the neural network's forecast of the average daily range.")
+        method = "volatility" if method_label.startswith("Volatility") else "support_resistance"
+        run = st.button("Run AI analysis", type="primary", use_container_width=True)
 
-    fig.add_trace(go.Candlestick(
-        x=df.index,
-        open=df['Open'],
-        high=df['High'],
-        low=df['Low'],
-        close=df['Close']
-    ))
+        if run:
+            if run_decision_agent is None:
+                st.error("Groq API key missing. Add GROQ_API_KEY in Streamlit Secrets.")
+            else:
+                with st.spinner("Indicator, Trend, Risk and Decision agents are working…"):
+                    result = run_decision_agent(ticker, risk_method=method)
+                st.session_state["res"][ticker] = result
+                e = result["entry_price"]
+                st.session_state[f"s_{ticker}"] = min(15.0, max(0.2, round(abs(result["stop_loss"] - e) / e * 100, 2)))
+                st.session_state[f"t_{ticker}"] = min(25.0, max(0.2, round(abs(result["take_profit"] - e) / e * 100, 2)))
 
-    # Trade levels from the last analysis: entry, stop-loss and take-profit
-    if levels:
-        for name, key, color in (("Take profit", "take_profit", "#22c55e"),
-                                 ("Entry", "entry_price", "#9ca3af"),
-                                 ("Stop loss", "stop_loss", "#ef4444")):
-            if levels.get(key):
-                fig.add_hline(y=levels[key], line_dash="dash", line_color=color,
-                              annotation_text=f"{name} ₹{levels[key]:,.2f}",
-                              annotation_position="top left")
+        if result and not usable(result):
+            st.error("The AI agents could not finish this analysis, so no trade levels are shown.")
+            why = groq_diagnose()
+            if why:
+                st.caption(f"Groq check: {why}")
+            else:
+                st.caption("Groq answered a test request, so your key works. The error is inside one of the agents; "
+                           "copy the red or yellow lines from your terminal and send them to me.")
+        elif usable(result):
+            if str(result.get("reasoning", "")).startswith("LLM failed"):
+                st.warning("The final LLM step failed, so the verdict below is a default, not a real AI call.")
+            buy = result["decision"] == "BUY"
+            st.markdown(f"<div class='verdict {'buy' if buy else 'sell'}'>{'BUY ▲' if buy else 'SELL ▼'}"
+                        f"<small>{result['confidence']} confidence</small></div>", unsafe_allow_html=True)
+            st.markdown(f"<div style='margin-top:8px'><span class='pill'>Risk: {result['risk_level']}</span>"
+                        f"<span class='pill'>R/R {result['risk_reward_ratio']}</span>"
+                        f"<span class='pill'>{'FFN stops' if result.get('risk_method') == 'volatility' else 'S/R stops'}</span></div>",
+                        unsafe_allow_html=True)
 
-        # Zoom to the last ~60 bars so the levels are visible, not squashed
-        recent = df.tail(60)
-        lo = min(recent['Low'].min(), levels.get("stop_loss") or 1e12, levels.get("take_profit") or 1e12)
-        hi = max(recent['High'].max(), levels.get("stop_loss") or 0, levels.get("take_profit") or 0)
-        fig.update_yaxes(range=[lo * 0.98, hi * 1.02])
-        fig.update_xaxes(range=[recent.index[0], recent.index[-1]])
+            # ----- what-if -----
+            entry = result["entry_price"]
+            for k_, key_ in (("s", "stop_loss"), ("t", "take_profit")):
+                if f"{k_}_{ticker}" not in st.session_state:   # restore after visiting the landing page
+                    cap_ = 15.0 if k_ == "s" else 25.0
+                    st.session_state[f"{k_}_{ticker}"] = min(cap_, max(0.2, round(abs(result[key_] - entry) / entry * 100, 2)))
+            st.markdown("<div class='h' style='margin-top:14px'>🎚 What-if</div>", unsafe_allow_html=True)
+            sp = st.slider("Stop-loss distance (%)", 0.2, 15.0, key=f"s_{ticker}", step=0.1)
+            tp = st.slider("Take-profit distance (%)", 0.2, 25.0, key=f"t_{ticker}", step=0.1)
+            sgn = 1 if buy else -1
+            stop = entry * (1 - sgn * sp / 100)
+            target = entry * (1 + sgn * tp / 100)
+            levels = {"entry": entry, "stop": stop, "target": target}
+            st.markdown(f"<div class='lvl tp'><span>Take profit</span><span>{inr(target)} ({tp:.1f}%)</span></div>"
+                        f"<div class='lvl en'><span>Entry</span><span>{inr(entry)}</span></div>"
+                        f"<div class='lvl sl'><span>Stop loss</span><span>{inr(stop)} ({sp:.1f}%)</span></div>",
+                        unsafe_allow_html=True)
+            cap = st.number_input("Capital (₹)", 10000, 100000000, 100000, step=10000)
+            rk = st.slider("Risk per trade (% of capital)", 0.25, 5.0, 1.0, step=0.25)
+            per_share = entry * sp / 100
+            qty = int(min((cap * rk / 100) // per_share, cap // entry))
+            st.markdown(
+                f"<div class='kv'><span>Reward : Risk</span><span>1 : {tp / sp:.2f}</span></div>"
+                f"<div class='kv'><span>Shares to buy/sell</span><span>{qty}</span></div>"
+                f"<div class='kv'><span>Position value</span><span>{inr(qty * entry)}</span></div>"
+                f"<div class='kv'><span>Max loss</span><span style='color:{DOWN}'>{inr(qty * per_share)}</span></div>"
+                f"<div class='kv'><span>Target gain</span><span style='color:{UP}'>{inr(qty * entry * tp / 100)}</span></div>",
+                unsafe_allow_html=True)
+            st.caption("Educational tool, not investment advice.")
+        else:
+            st.caption("Press the button to run the four agents on this stock.")
 
-    fig.update_layout(template="plotly_dark", height=500)
 
+# ---------------- LEFT: watchlist ----------------
+with left:
+    with st.container(border=True):
+        st.markdown("<i class='cm'></i><div class='h'>Watchlist</div>", unsafe_allow_html=True)
+        flt = st.radio("Filter", ["All", "Gainers", "Losers", "High vol"], label_visibility="collapsed")
+        w = SNAP.copy()
+        if flt == "Gainers":
+            w = w[w["Chg"] >= 0].sort_values("Chg", ascending=False)
+        elif flt == "Losers":
+            w = w[w["Chg"] < 0].sort_values("Chg")
+        elif flt == "High vol":
+            w = w.sort_values("ExpRange", ascending=False).head(10)
+        st.session_state["wl_names"] = list(w.index)
+        view = pd.DataFrame({"Stock": w.index, "Trend": w["Trend"].values,
+                             "Price": [f"{v:,.2f}" for v in w["Price"]],
+                             "Chg %": [f"{v:+.2f}%" for v in w["Chg"]]})
+        chg_colors = [f"color:{tone(v)};font-weight:600" for v in w["Chg"]]
+        styled = view.style.apply(lambda col: chg_colors, subset=["Chg %"])
+        st.dataframe(styled, hide_index=True, use_container_width=True, height=560, key="wl",
+                     on_select=on_watchlist_pick, selection_mode="single-row",
+                     column_config={
+                         "Stock": st.column_config.TextColumn(width=78),
+                         "Trend": st.column_config.LineChartColumn("30d", width=56),
+                         "Price": st.column_config.TextColumn(width=64),
+                         "Chg %": st.column_config.TextColumn(width=58)})
+        st.caption("Click a row to open it.")
+
+
+# ---------------- CENTER: chart / agents / compare ----------------
+def build_chart(df, inds, lv):
+    rows_ = ["price"] + (["Volume"] if "Volume" in inds else []) + (["RSI"] if "RSI" in inds else []) \
+        + (["MACD"] if "MACD" in inds else [])
+    heights = {"price": 0.58, "Volume": 0.14, "RSI": 0.14, "MACD": 0.16}
+    h = [heights[r] for r in rows_]
+    fig = make_subplots(rows=len(rows_), cols=1, shared_xaxes=True, vertical_spacing=0.025,
+                        row_heights=[x / sum(h) for x in h])
+    close = df["Close"]
+    fig.add_trace(go.Candlestick(x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=close,
+                                 increasing_line_color=UP, decreasing_line_color=DOWN,
+                                 increasing_fillcolor=UP, decreasing_fillcolor=DOWN, name="Price"), row=1, col=1)
+    if "SMA 20" in inds:
+        fig.add_trace(go.Scatter(x=df.index, y=close.rolling(20).mean(), name="SMA 20",
+                                 line=dict(color="#f59e0b", width=1.4)), row=1, col=1)
+    if "SMA 50" in inds:
+        fig.add_trace(go.Scatter(x=df.index, y=close.rolling(50).mean(), name="SMA 50",
+                                 line=dict(color="#a78bfa", width=1.4)), row=1, col=1)
+    if "Bollinger" in inds:
+        bb = ta.volatility.BollingerBands(close, 20, 2)
+        for s, n in ((bb.bollinger_hband(), "BB upper"), (bb.bollinger_lband(), "BB lower")):
+            fig.add_trace(go.Scatter(x=df.index, y=s, name=n, line=dict(color="#38bdf8", width=1, dash="dot")),
+                          row=1, col=1)
+    r = 2
+    if "Volume" in inds:
+        fig.add_trace(go.Bar(x=df.index, y=df["Volume"], name="Volume", showlegend=False,
+                             marker_color=np.where(close >= df["Open"], "rgba(34,197,94,.55)", "rgba(239,68,68,.55)")),
+                      row=r, col=1)
+        r += 1
+    if "RSI" in inds:
+        fig.add_trace(go.Scatter(x=df.index, y=ta.momentum.RSIIndicator(close, 14).rsi(), name="RSI",
+                                 line=dict(color="#38bdf8", width=1.5)), row=r, col=1)
+        for y in (30, 70):
+            fig.add_hline(y=y, line_dash="dot", line_color="#475569", row=r, col=1)
+        r += 1
+    if "MACD" in inds:
+        m = ta.trend.MACD(close)
+        hist = m.macd_diff()
+        fig.add_trace(go.Bar(x=df.index, y=hist, name="MACD hist", showlegend=False,
+                             marker_color=np.where(hist >= 0, "rgba(34,197,94,.6)", "rgba(239,68,68,.6)")), row=r, col=1)
+        fig.add_trace(go.Scatter(x=df.index, y=m.macd(), name="MACD", line=dict(color="#38bdf8", width=1.3)), row=r, col=1)
+        fig.add_trace(go.Scatter(x=df.index, y=m.macd_signal(), name="Signal", line=dict(color="#f59e0b", width=1.3)),
+                      row=r, col=1)
+    lo, hi = df["Low"].min(), df["High"].max()
+    if lv:
+        fig.add_hrect(y0=lv["entry"], y1=lv["target"], fillcolor="rgba(34,197,94,.10)", line_width=0, row=1, col=1)
+        fig.add_hrect(y0=lv["entry"], y1=lv["stop"], fillcolor="rgba(239,68,68,.10)", line_width=0, row=1, col=1)
+        for nm, key, col in (("Take profit", "target", UP), ("Entry", "entry", "#9ca3af"), ("Stop loss", "stop", DOWN)):
+            fig.add_hline(y=lv[key], line_dash="dash", line_color=col, row=1, col=1,
+                          annotation_text=f"{nm} {lv[key]:,.2f}", annotation_position="top left",
+                          annotation_font_color=col)
+        lo, hi = min(lo, lv["stop"], lv["target"]), max(hi, lv["stop"], lv["target"])
+    fig.update_yaxes(range=[lo * 0.985, hi * 1.015], row=1, col=1)
+    fig.update_layout(template="plotly_dark", height=560 + 90 * (len(rows_) - 1), margin=dict(l=0, r=0, t=10, b=0),
+                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", xaxis_rangeslider_visible=False,
+                      hovermode="x unified", legend=dict(orientation="h", y=1.04, x=0), dragmode="pan")
+    fig.update_xaxes(showgrid=False)
+    fig.update_yaxes(gridcolor="rgba(148,163,184,.12)")
     return fig
 
-# =====================
-# RSI
-# =====================
-def build_rsi_chart(df):
-    try:
-        rsi = ta.momentum.RSIIndicator(df['Close'], 14).rsi()
 
-        fig = go.Figure()
-        fig.add_trace(go.Scatter(x=df.index, y=rsi))
+def agent_card(title, role, body):
+    return f"<div class='agent'><div class='t'>{title}</div><div class='r'>{role}</div>{body}</div>"
 
-        fig.add_hline(y=70)
-        fig.add_hline(y=30)
 
-        fig.update_layout(template="plotly_dark", height=250)
+with center:
+    with st.container(border=True):
+        last = df_t.iloc[-1]
+        st.markdown(f"<i class='cm'></i><div class='h' style='font-size:18px'>{ticker} <span class='sm'>· {row['Sector']} · NSE</span></div>"
+                    f"<div class='sm'>O {last['Open']:,.2f} &nbsp; H {last['High']:,.2f} &nbsp; L {last['Low']:,.2f} &nbsp; "
+                    f"C <b style='color:{tone(row['Chg'])}'>{last['Close']:,.2f}</b> &nbsp; "
+                    f"<span style='color:{tone(row['Chg'])}'>{row['Chg']:+.2f}%</span></div>", unsafe_allow_html=True)
+        tab_chart, tab_agents, tab_cmp = st.tabs(["📈 Chart", "🧠 Agents", "⚖ Compare"])
 
-        return fig
-    except:
-        return go.Figure()
+        with tab_chart:
+            k1, k2 = st.columns([2.2, 1])
+            rng = k1.radio("Range", ["1M", "3M", "6M", "1Y", "All"], index=2, horizontal=True, label_visibility="collapsed")
+            ivl = k2.radio("Interval", ["1D", "1W"], horizontal=True, label_visibility="collapsed")
+            inds = st.multiselect("Indicators", ["SMA 20", "SMA 50", "Bollinger", "Volume", "RSI", "MACD"],
+                                  default=["SMA 20", "Volume"], label_visibility="collapsed",
+                                  placeholder="Add indicators")
+            d = df_t if ivl == "1D" else df_t.resample("W").agg(
+                {"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}).dropna()
+            days = {"1M": 30, "3M": 90, "6M": 180, "1Y": 365}.get(rng)
+            dv = d if days is None else d[d.index >= d.index[-1] - pd.Timedelta(days=days)]
+            fig = build_chart(dv, inds, levels)
+            if ivl == "1D":
+                fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
+            st.plotly_chart(fig, use_container_width=True, config={"scrollZoom": True, "displaylogo": False})
+            if levels:
+                st.caption("Dashed lines follow the What-if sliders in the right panel.")
+            else:
+                st.caption("Run the AI analysis to draw entry, stop-loss and take-profit on this chart.")
 
-# =====================
-# INPUTS
-# =====================
-STOCKS = [
-    "RELIANCE","TCS","INFY","HDFCBANK","ICICIBANK",
-    "HINDUNILVR","SBIN","BHARTIARTL","WIPRO","LT",
-    "ADANIENT","KOTAKBANK","AXISBANK","HCLTECH","ITC",
-    "SUNPHARMA","MARUTI","BAJFINANCE","TECHM","TITAN",
-    "ULTRACEMCO","NESTLEIND","POWERGRID","ONGC","NTPC"
-]
+        with tab_agents:
+            if not usable(result):
+                st.info("Run the AI analysis (right panel) to see what each agent concluded.")
+            else:
+                st.markdown("<div class='flow'>Indicator Agent → Trend Agent → Risk Agent → Decision Agent (LLM)</div>",
+                            unsafe_allow_html=True)
+                ind = result.get("indicators", {}) or {}
+                ind_body = "".join(f"<p><span style='color:{MUTED}'>{k}</span> &nbsp;<b>{v}</b></p>" for k, v in ind.items())
+                rsi_v = ind.get("RSI")
+                if isinstance(rsi_v, (int, float)):
+                    msg = "overbought" if rsi_v > 70 else "oversold" if rsi_v < 30 else "neutral"
+                    ind_body = f"<p><span class='pill {'down' if rsi_v > 70 else 'up' if rsi_v < 30 else ''}'>RSI {msg}</span></p>" + ind_body
+                a1, a2, a3, a4 = st.columns(4)
+                a1.markdown(agent_card("Indicator Agent", "RSI · MACD · ROC · Stochastic · Williams %R", ind_body),
+                            unsafe_allow_html=True)
+                a2.markdown(agent_card("Trend Agent", "support, resistance, direction",
+                                       f"<p>Trend: <b>{result.get('trend', 'n/a')}</b></p>"
+                                       f"<p>Support: <b>{inr(result.get('support', 0))}</b></p>"
+                                       f"<p>Resistance: <b>{inr(result.get('resistance', 0))}</b></p>"), unsafe_allow_html=True)
+                erp = result.get("expected_range_pct")
+                a3.markdown(agent_card("Risk Agent", "stop-loss, take-profit, sizing",
+                                       f"<p>Method: <b>{'Neural-network volatility' if result.get('risk_method') == 'volatility' else 'Support / Resistance'}</b></p>"
+                                       f"<p>Risk level: <b>{result['risk_level']}</b></p>"
+                                       f"<p>Reward:Risk <b>{result['risk_reward_ratio']}</b></p>"
+                                       + (f"<p>Expected daily range: <b>{erp}%</b></p>" if erp else "")),
+                            unsafe_allow_html=True)
+                a4.markdown(agent_card("Decision Agent", "Groq LLM · final call",
+                                       f"<p><span class='pill {'up' if result['decision'] == 'BUY' else 'down'}'>{result['decision']}</span>"
+                                       f"<span class='pill'>{result['confidence']}</span></p><p>{result.get('reasoning', '')}</p>"),
+                            unsafe_allow_html=True)
 
-with st.sidebar:
-    st.header("Settings")
-    risk_choice = st.radio(
-        "Stop-loss / take-profit method",
-        ["Support / Resistance", "Volatility-scaled (FFN)"],
-        help="Support / Resistance: levels from the trend lines (original method). "
-             "Volatility-scaled: stop = 1.5x and target = 2.5x the neural network's "
-             "forecast of the stock's average daily range over the next 3 days."
-    )
-    st.caption("The neural network forecasts how much the stock will move, "
-               "not which direction. Direction is still decided by the agents.")
+        with tab_cmp:
+            pick = st.multiselect("Stocks to compare", list(STOCKS), default=[ticker, "TCS" if ticker != "TCS" else "INFY",
+                                  "HDFCBANK" if ticker != "HDFCBANK" else "SBIN"], max_selections=4)
+            per = st.radio("Period", ["3M", "6M", "1Y", "All"], index=1, horizontal=True, label_visibility="collapsed",
+                           key="cmp_per")
+            if pick:
+                dd = {"3M": 90, "6M": 180, "1Y": 365}.get(per)
+                fig2, tab = go.Figure(), []
+                for t in pick:
+                    s = DATA[t]["Close"]
+                    s = s if dd is None else s[s.index >= s.index[-1] - pd.Timedelta(days=dd)]
+                    fig2.add_trace(go.Scatter(x=s.index, y=s / s.iloc[0] * 100, name=t, line=dict(width=2)))
+                    dr = s.pct_change().dropna()
+                    tab.append({"Stock": t, "Return %": (s.iloc[-1] / s.iloc[0] - 1) * 100,
+                                "Volatility % (annual)": dr.std() * np.sqrt(252) * 100,
+                                "Max drawdown %": ((s / s.cummax()) - 1).min() * 100,
+                                "FFN expected daily range %": FFN.get(t, np.nan)})
+                fig2.update_layout(template="plotly_dark", height=380, margin=dict(l=0, r=0, t=10, b=0),
+                                   paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                                   yaxis_title="Rebased to 100", hovermode="x unified", legend=dict(orientation="h"))
+                fig2.update_yaxes(gridcolor="rgba(148,163,184,.12)")
+                st.plotly_chart(fig2, use_container_width=True)
+                st.dataframe(pd.DataFrame(tab).round(2), hide_index=True, use_container_width=True)
 
-risk_method = "volatility" if risk_choice.startswith("Volatility") else "support_resistance"
+# =====================================================================
+# BOTTOM: heatmap | movers | FFN volatility outlook
+# =====================================================================
+st.write("")
+b1, b2, b3 = st.columns([1.5, 1.0, 1.3], gap="small")
 
-col1, col2 = st.columns(2)
+with b1:
+    with st.container(border=True):
+        st.markdown("<i class='cm'></i><div class='h'>Sector heatmap <span class='sm'>· size = traded value, colour = today's change</span></div>",
+                    unsafe_allow_html=True)
+        st.plotly_chart(heatmap_fig(330), use_container_width=True)
 
-selected_stock = col1.selectbox("Select Stock", STOCKS)
-timeframe = col2.selectbox("Timeframe", ["Daily", "Weekly"])
+with b2:
+    with st.container(border=True):
+        st.markdown("<i class='cm'></i><div class='h'>Market movers</div>", unsafe_allow_html=True)
+        m1, m2, m3 = st.tabs(["Gainers", "Losers", "Most active"])
 
-st.markdown("---")
+        m1.markdown(mover_rows(SNAP.sort_values("Chg", ascending=False)), unsafe_allow_html=True)
+        m2.markdown(mover_rows(SNAP.sort_values("Chg")), unsafe_allow_html=True)
+        m3.markdown(mover_rows(SNAP.sort_values("Turnover", ascending=False), "act"), unsafe_allow_html=True)
 
-# =====================
-# RUN
-# =====================
-if st.button("▶ Run Analysis"):
-
-    st.write("⏳ Running analysis...")
-
-    try:
-        result = run_decision_agent(selected_stock, risk_method=risk_method)
-    except:
-        st.warning("Agent failed, using fallback")
-        result = {
-            "decision": "BUY",
-            "confidence": "Medium",
-            "risk_level": "Medium",
-            "risk_reward_ratio": "1:1",
-            "entry_price": 1000,
-            "reasoning": "Fallback"
-        }
-
-    # =====================
-    # DECISION
-    # =====================
-    if result["decision"] == "BUY":
-        st.markdown(f"<div class='buy-box'>BUY 📈<br>{result['confidence']}</div>", unsafe_allow_html=True)
-    else:
-        st.markdown(f"<div class='sell-box'>SELL 📉<br>{result['confidence']}</div>", unsafe_allow_html=True)
-
-    # =====================
-    # CARDS
-    # =====================
-    col1, col2, col3 = st.columns(3)
-
-    col1.markdown(f"<div class='card'><h4>Risk</h4><h2>{result['risk_level']}</h2></div>", unsafe_allow_html=True)
-    col2.markdown(f"<div class='card'><h4>RR</h4><h2>{result['risk_reward_ratio']}</h2></div>", unsafe_allow_html=True)
-    col3.markdown(f"<div class='card'><h4>Entry</h4><h2>₹{result['entry_price']}</h2></div>", unsafe_allow_html=True)
-
-    # Second row: the trade levels (new), with distance from entry
-    entry = result.get("entry_price")
-    stop, target = result.get("stop_loss"), result.get("take_profit")
-
-    def pct_from_entry(level):
-        if not (entry and level):
-            return ""
-        return f"{(level - entry) / entry * 100:+.1f}% from entry"
-
-    if stop and target:
-        c1, c2, c3 = st.columns(3)
-        c1.markdown(f"<div class='card'><h4>Stop Loss</h4><h2>₹{stop:,.2f}</h2>"
-                    f"<p class='sub'>{pct_from_entry(stop)}</p></div>", unsafe_allow_html=True)
-        c2.markdown(f"<div class='card'><h4>Take Profit</h4><h2>₹{target:,.2f}</h2>"
-                    f"<p class='sub'>{pct_from_entry(target)}</p></div>", unsafe_allow_html=True)
-        if result.get("risk_method") == "volatility" and result.get("expected_range_pct"):
-            c3.markdown(f"<div class='card'><h4>Expected Daily Range</h4>"
-                        f"<h2>{result['expected_range_pct']}%</h2>"
-                        f"<p class='sub'>neural-network forecast, next 3 days</p></div>",
-                        unsafe_allow_html=True)
+with b3:
+    with st.container(border=True):
+        st.markdown("<i class='cm'></i><div class='h'>Volatility outlook <span class='sm'>· neural-network forecast, next 3 days</span></div>",
+                    unsafe_allow_html=True)
+        if SNAP["ExpRange"].notna().any():
+            v = SNAP["ExpRange"].dropna().sort_values().tail(12)
+            fig4 = go.Figure(go.Bar(x=v.values, y=v.index, orientation="h",
+                                    marker_color=[ACCENT if t == ticker else "#334a7d" for t in v.index],
+                                    text=[f"{x:.2f}%" for x in v.values], textposition="outside"))
+            fig4.update_layout(template="plotly_dark", height=330, margin=dict(l=0, r=30, t=0, b=0),
+                               paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                               xaxis=dict(title="expected average daily range (% of price)", gridcolor="rgba(148,163,184,.12)",
+                                      range=[0, float(v.max()) * 1.25]))
+            st.plotly_chart(fig4, use_container_width=True)
         else:
-            c3.markdown(f"<div class='card'><h4>Support / Resistance</h4>"
-                        f"<h2 style='font-size:1.5rem; white-space:nowrap;'>"
-                        f"₹{result.get('support', 0):,.0f} – ₹{result.get('resistance', 0):,.0f}</h2>"
-                        f"<p class='sub'>from the trend lines</p></div>", unsafe_allow_html=True)
+            st.info("Volatility model not available.")
 
-    # Remember the levels so the price chart below can draw them
-    st.session_state["levels"] = {"ticker": selected_stock, "entry_price": entry,
-                                  "stop_loss": stop, "take_profit": target}
-
-    # =====================
-    # REASONING
-    # =====================
-    st.markdown("## 🧠 AI Reasoning")
-    st.write(result["reasoning"])
-
-    # =====================
-    # CHARTS (FORCED SHOW)
-    # =====================
-    st.markdown("## 📈 Market Analysis")
-
-    df = load_stock_data(selected_stock, timeframe)
-
-# 🔥 FORCE CHART DISPLAY
-df = load_stock_data(selected_stock, timeframe)
-
-if df is None or df.empty:
-    st.error("⚠️ No market data available (yfinance issue)")
-else:
-    try:
-        st.markdown("## 📈 Price Chart")
-        levels = st.session_state.get("levels")
-        if not (levels and levels.get("ticker") == selected_stock):
-            levels = None
-        st.plotly_chart(build_chart(df, levels), use_container_width=True)
-
-        st.markdown("## 📉 RSI Indicator")
-        st.plotly_chart(build_rsi_chart(df), use_container_width=True)
-
-    except Exception as e:
-        st.error(f"Chart error: {e}")
+st.caption(f"Prices are from the project's data files (last close {LAST_DATE:%d %b %Y}). "
+           "Group 13 academic project. Not investment advice.")

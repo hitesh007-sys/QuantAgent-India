@@ -139,10 +139,10 @@ def run_decision_agent(ticker_name: str, risk_method: str = "support_resistance"
 
         try:
             response = client.chat.completions.create(
-                model="llama-3.3-70b-versatile",
+                model="openai/gpt-oss-120b", extra_body={"reasoning_effort": "low"},
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.2,
-                max_tokens=300,
+                max_tokens=1024,
             )
 
             raw = response.choices[0].message.content.strip()
