@@ -112,6 +112,10 @@ button[kind="primary"] { background: linear-gradient(135deg,#2563eb,#3b82f6); bo
 .feat .ico { font-size:24px; } .feat .ft, .step .ft { color:#fff; font-weight:700; font-size:15px; margin:6px 0 4px 0; }
 .fx { color:#a9b6d3; font-size:13px; line-height:1.5; }
 .step .num { width:28px; height:28px; border-radius:50%; background:#1d4ed8; color:#fff; font-weight:700; display:flex; align-items:center; justify-content:center; }
+.mt { width:100%; border-collapse:collapse; font-size:13px; }
+.mt th { text-align:left; color:#8b98b8; font-weight:600; font-size:12px; padding:6px 8px; border-bottom:1px solid #26345a; }
+.mt td { color:#e5ebfa; padding:7px 8px; border-bottom:1px solid #1a2547; }
+.mt tr.hi td { background:#10204a; font-weight:600; }
 .foot { text-align:center; color:#8b98b8; font-size:12px; margin-top:26px; line-height:1.7; }
 .foot a { color:#60a5fa; }
 </style>
@@ -201,6 +205,10 @@ def go_dashboard(pick=None):
 
 def go_home():
     st.session_state["view"] = "home"
+
+
+def go_model():
+    st.session_state["view"] = "model"
 
 
 if st.session_state["view"] == "dashboard":
@@ -297,7 +305,9 @@ def render_landing():
 <rect x='9' y='15' width='6' height='10' fill='#22c55e'/><rect x='18' y='18' width='6' height='8' fill='#ef4444'/><rect x='27' y='11' width='6' height='10' fill='#22c55e'/></svg>
 <div><div class='name'>Quant<span>Agent</span> India</div><div class='tag'>Multi-agent AI analysis · 25 NSE stocks</div></div></div>""",
                 unsafe_allow_html=True)
-    n2.button("Open dashboard →", on_click=go_dashboard, key="nav_open", use_container_width=True)
+    n2a, n2b = n2.columns(2)
+    n2a.button("Model", on_click=go_model, key="nav_model", use_container_width=True)
+    n2b.button("Dashboard →", on_click=go_dashboard, key="nav_open", use_container_width=True)
 
     st.write("")
     h1, h2 = st.columns([1.15, 1], gap="large")
@@ -326,7 +336,7 @@ def render_landing():
     s1, s2, s3, s4 = st.columns(4)
     for col, big, lab in ((s1, "25", "NSE stocks covered"), (s2, "4", "specialised AI agents"),
                           (s3, "3,525", "trades in our backtest"),
-                          (s4, "22.8% vs 33.6%", "stop-outs: neural-network stops vs fixed stops")):
+                          (s4, "22.8% vs 33.6%", "stop-outs: FFN-sized stops vs fixed 2% stops")):
         col.markdown(f"<div class='stat'><div class='big'>{big}</div><div class='sm'>{lab}</div></div>", unsafe_allow_html=True)
 
     # ---- market highlights ----
@@ -353,7 +363,7 @@ def render_landing():
     w1.markdown(step_card("1", "Indicator Agent", "Reads RSI, MACD, ROC, Stochastic and Williams %R from recent prices."), unsafe_allow_html=True)
     w2.markdown(step_card("2", "Trend Agent", "Finds support, resistance and the direction of the trend."), unsafe_allow_html=True)
     w3.markdown(step_card("3", "Risk Agent", "Sets stop-loss and take-profit, from support/resistance or a neural-network volatility forecast."), unsafe_allow_html=True)
-    w4.markdown(step_card("4", "Decision Agent", "An LLM (Llama 3.3 70B on Groq) weighs all reports and explains a BUY or SELL in plain language."), unsafe_allow_html=True)
+    w4.markdown(step_card("4", "Decision Agent", "An LLM (GPT-OSS 120B on Groq) weighs all reports and explains a BUY or SELL in plain language."), unsafe_allow_html=True)
 
     # ---- features ----
     st.markdown("<div class='sec'>Features</div>", unsafe_allow_html=True)
@@ -372,6 +382,7 @@ def render_landing():
     st.write("")
     _, mid, _ = st.columns([1, 1.2, 1])
     mid.button("Open the dashboard →", type="primary", on_click=go_dashboard, key="cta_open", use_container_width=True)
+    mid.button("See the full model and backtest results", on_click=go_model, key="cta_model", use_container_width=True)
     st.markdown("<div class='foot'>Group 13 academic project · "
                 "<a href='https://github.com/hitesh007-sys/QuantAgent-India' target='_blank'>GitHub</a><br>"
                 f"Prices come from the project's data files (last close {LAST_DATE:%d %b %Y}). "
@@ -398,6 +409,233 @@ def groq_diagnose_uncached():
 groq_diagnose = st.cache_data(ttl=60, show_spinner=False)(groq_diagnose_uncached)
 
 
+RESULTS_PATH = os.path.join(ROOT, "ffn", "artifacts", "results.json")
+
+
+@st.cache_data(show_spinner=False)
+def load_results():
+    import json
+    try:
+        with open(RESULTS_PATH, encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def html_table(headers, rows, hi=None):
+    """Small dark table. rows = list of lists of strings. hi = row index to highlight."""
+    th = "".join(f"<th>{h}</th>" for h in headers)
+    body = ""
+    for i, r in enumerate(rows):
+        cls = " class='hi'" if i == hi else ""
+        body += f"<tr{cls}>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>"
+    return f"<table class='mt'><thead><tr>{th}</tr></thead><tbody>{body}</tbody></table>"
+
+
+def dark_layout(fig, height=300, **kw):
+    fig.update_layout(height=height, margin=dict(l=10, r=10, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)",
+                      plot_bgcolor="rgba(0,0,0,0)", font=dict(color="#c7d2ee", size=12),
+                      legend=dict(orientation="h", y=1.12, x=0), **kw)
+    fig.update_xaxes(gridcolor="#1a2547", zeroline=False)
+    fig.update_yaxes(gridcolor="#1a2547", zeroline=False)
+    return fig
+
+
+def render_model():
+    n1, n2, n3 = st.columns([4, 1.1, 1.3])
+    n1.markdown("""<div class='brand'><svg width='42' height='42' viewBox='0 0 42 42'><rect width='42' height='42' rx='10' fill='#1d4ed8'/>
+<g stroke='#fff' stroke-width='2' stroke-linecap='round'><line x1='12' y1='9' x2='12' y2='33'/><line x1='21' y1='13' x2='21' y2='30'/><line x1='30' y1='7' x2='30' y2='26'/></g>
+<rect x='9' y='15' width='6' height='10' fill='#22c55e'/><rect x='18' y='18' width='6' height='8' fill='#ef4444'/><rect x='27' y='11' width='6' height='10' fill='#22c55e'/></svg>
+<div><div class='name'>Quant<span>Agent</span> India</div><div class='tag'>Model and backtest report</div></div></div>""",
+                unsafe_allow_html=True)
+    n2.button("🏠 Home", on_click=go_home, key="m_home", use_container_width=True)
+    n3.button("Open dashboard →", on_click=go_dashboard, key="m_dash", use_container_width=True)
+
+    R = load_results()
+    if not R:
+        st.error("The results file `ffn/artifacts/results.json` was not found, so this page cannot be shown.")
+        return
+
+    sp, bt = R["split"], R["backtest"]["trend"]
+    d0 = lambda s: pd.Timestamp(s).strftime("%d %b %Y")  # noqa: E731
+    vol = {v["model"].split(" (")[0]: v for v in R["volatility"]}
+    ffn_v, per_v = vol["Feed-forward network"], vol["Persistence"]
+    dirn = {v["model"].split(" (")[0]: v for v in R["direction"]}
+    ffn_d, maj_d = dirn["Feed-forward network"], dirn["Always predict the majority class"]
+
+    st.markdown("<div class='sec' style='margin-top:18px'>How well does the model work?</div>", unsafe_allow_html=True)
+    st.markdown(f"<span class='pill warn'>Fixed snapshot</span><span class='pill'>Held-out test window: "
+                f"{d0(sp['test']['start'])} → {d0(sp['test']['end'])}</span>"
+                f"<div class='lead' style='margin-top:10px;max-width:900px'>These results were measured once, on data the model never saw "
+                f"during training. The model has not been retrained since, so the numbers are kept as they were. "
+                f"The dashboard's live forecasts on newer prices are genuinely out-of-sample, but they are not part of this test.</div>",
+                unsafe_allow_html=True)
+
+    s1, s2, s3, s4 = st.columns(4)
+    for col, big, lab in (
+        (s1, f"{R['n_trades']:,}", "simulated trades in the held-out window"),
+        (s2, f"{bt['Vol (FFN)']['stop %']:.1f}% vs {bt['Fixed %']['stop %']:.1f}%", "stop-outs: FFN-sized stops vs fixed 2% stops"),
+        (s3, f"{ffn_v['test_r2']:.2f} vs {per_v['test_r2']:.2f}", "volatility R²: FFN vs simple persistence"),
+        (s4, f"{ffn_d['test_acc']*100:.1f}%", f"direction accuracy (guessing the majority: {maj_d['test_acc']*100:.1f}%)")):
+        col.markdown(f"<div class='stat'><div class='big' style='font-size:22px'>{big}</div><div class='sm'>{lab}</div></div>",
+                     unsafe_allow_html=True)
+
+    # ---------------- what it does ----------------
+    st.markdown("<div class='sec'>What the network does</div>", unsafe_allow_html=True)
+    a1, a2 = st.columns([1.1, 1], gap="small")
+    with a1:
+        with st.container(border=True):
+            st.markdown("<i class='cm'></i><div class='h'>A small feed-forward network</div>", unsafe_allow_html=True)
+            st.markdown(f"<div class='fx'>It reads {len(R['features'])} numbers about a stock on a given day (momentum, recent "
+                        f"returns, how wide the daily range has been) and forecasts <b>how wide the price range will be over the next "
+                        f"{R['horizon_days']} trading days</b>, as a % of price. The dashboard uses that forecast to set the stop-loss "
+                        f"and take-profit distance: wider when the stock is likely to swing more, tighter when it is calm.<br><br>"
+                        f"<b>Architecture:</b> {R['architecture']}.<br>"
+                        f"<b>Why not predict price direction?</b> We tested that first (see below). It showed no edge, so the network is "
+                        f"used for risk sizing, not for BUY/SELL calls.</div>", unsafe_allow_html=True)
+            st.markdown("<div class='sm' style='margin-top:8px'>Inputs: " + ", ".join(R["features"]) + "</div>", unsafe_allow_html=True)
+    with a2:
+        with st.container(border=True):
+            st.markdown("<i class='cm'></i><div class='h'>How it was tested (walk-forward)</div>", unsafe_allow_html=True)
+            st.markdown(html_table(["Set", "Rows", "From", "To"], [
+                ["Train", f"{sp['train']['rows']:,}", d0(sp["train"]["start"]), d0(sp["train"]["end"])],
+                ["Validation", f"{sp['val']['rows']:,}", d0(sp["val"]["start"]), d0(sp["val"]["end"])],
+                ["Test", f"{sp['test']['rows']:,}", d0(sp["test"]["start"]), d0(sp["test"]["end"])]], hi=2),
+                unsafe_allow_html=True)
+            st.markdown("<div class='sm' style='margin-top:8px'>Time order is kept: the model trains on the past and is judged on "
+                        "the future. A gap between sets stops overlapping 3-day windows from leaking, and the inputs are scaled using "
+                        "training data only.</div>", unsafe_allow_html=True)
+
+    # ---------------- volatility ----------------
+    st.markdown("<div class='sec'>1 · Volatility forecast (the part that works)</div>", unsafe_allow_html=True)
+    v1, v2 = st.columns([1, 1], gap="small")
+    with v1:
+        with st.container(border=True):
+            st.markdown("<i class='cm'></i><div class='h'>Forecast accuracy on the test window</div>", unsafe_allow_html=True)
+            rows = [[v["model"], f"{v['val_r2']:.3f}", f"{v['test_r2']:.3f}", f"{v['test_mae']:.3f}"] for v in R["volatility"]]
+            st.markdown(html_table(["Model", "Val R²", "Test R²", "Test MAE"], rows, hi=3), unsafe_allow_html=True)
+            st.markdown("<div class='sm' style='margin-top:8px'>R² = share of the day-to-day change in the range that the model "
+                        "explains (higher is better). The network clearly beats the naive rule \"tomorrow looks like the last 10 days\", "
+                        "but it is about level with plain linear regression. So a small network is enough here; extra complexity "
+                        "did not buy more accuracy.</div>", unsafe_allow_html=True)
+    with v2:
+        with st.container(border=True):
+            st.markdown("<i class='cm'></i><div class='h'>Predicted vs actual range <span class='sm'>· test window, 6 equal groups</span></div>", unsafe_allow_html=True)
+            cal = R["vol_calibration"]
+            labels = ["1 calmest", "2 ", "3 ", "4 ", "5 ", "6 wildest"][:len(cal)]
+            fig = go.Figure()
+            fig.add_bar(x=labels, y=[c["predicted"] for c in cal], name="Predicted", marker_color=ACCENT)
+            fig.add_bar(x=labels, y=[c["actual"] for c in cal], name="Actual", marker_color="#94a3b8")
+            fig.update_layout(barmode="group")
+            fig.update_xaxes(type="category")
+            fig.update_yaxes(title="Range over next 3 days (% of price)", rangemode="tozero")
+            st.plotly_chart(dark_layout(fig, 270), use_container_width=True)
+            st.markdown("<div class='sm'>Stocks the model calls calmer really are calmer, and the order is right all the way up. "
+                        "It slightly under-predicts in the wildest groups.</div>", unsafe_allow_html=True)
+
+    with st.container(border=True):
+        st.markdown("<i class='cm'></i><div class='h'>Every test prediction <span class='sm'>· 700 randomly sampled points; the dotted line is a perfect forecast</span></div>", unsafe_allow_html=True)
+        sc = R["vol_scatter"]
+        mx = max(max(p["predicted"] for p in sc), max(p["actual"] for p in sc))
+        fig = go.Figure()
+        fig.add_scatter(x=[p["predicted"] for p in sc], y=[p["actual"] for p in sc], mode="markers",
+                        marker=dict(size=5, color=ACCENT, opacity=.45), name="Predictions",
+                        hovertemplate="Predicted %{x:.2f}%<br>Actual %{y:.2f}%<extra></extra>")
+        fig.add_scatter(x=[0, mx], y=[0, mx], mode="lines", line=dict(color="#94a3b8", dash="dot"), name="Perfect")
+        fig.update_xaxes(title="Predicted range (%)")
+        fig.update_yaxes(title="Actual range (%)")
+        st.plotly_chart(dark_layout(fig, 320), use_container_width=True)
+
+    # ---------------- backtest ----------------
+    st.markdown("<div class='sec'>2 · Backtest: do volatility-sized stops help?</div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='lead' style='max-width:900px'>We replayed {R['n_trades']:,} trades across the {len(STOCKS)} stocks and "
+                f"compared four ways to set the stop-loss. Entries use the same simple trend rule for every method, so only the exit "
+                f"changes.</div>", unsafe_allow_html=True)
+    methods = list(bt)
+    b1, b2 = st.columns([1, 1], gap="small")
+    with b1:
+        with st.container(border=True):
+            st.markdown("<i class='cm'></i><div class='h'>How often the stop-loss was hit <span class='sm'>· lower is better</span></div>", unsafe_allow_html=True)
+            cols = [MUTED, MUTED, MUTED, ACCENT]
+            fig = go.Figure(go.Bar(x=methods, y=[bt[m]["stop %"] for m in methods], marker_color=cols,
+                                   text=[f"{bt[m]['stop %']:.1f}%" for m in methods], textposition="outside",
+                                   cliponaxis=False))
+            fig.update_yaxes(title="Trades stopped out (%)", range=[0, max(bt[m]["stop %"] for m in methods) * 1.25])
+            st.plotly_chart(dark_layout(fig, 290), use_container_width=True)
+    with b2:
+        with st.container(border=True):
+            st.markdown("<i class='cm'></i><div class='h'>Stop-outs by how volatile the stock was <span class='sm'>· % of trades</span></div>", unsafe_allow_html=True)
+            gc = R["backtest_calibration"]
+            fig = go.Figure()
+            for m, colr in zip(methods, ["#64748b", "#a78bfa", "#94a3b8", ACCENT]):
+                fig.add_bar(x=["Calm", "Middle", "Wild"], y=[gc[m]["calm"], gc[m]["middle"], gc[m]["wild"]], name=m, marker_color=colr)
+            fig.update_layout(barmode="group")
+            fig.update_yaxes(title="Trades stopped out (%)", rangemode="tozero")
+            st.plotly_chart(dark_layout(fig, 290), use_container_width=True)
+    with st.container(border=True):
+        st.markdown("<i class='cm'></i><div class='h'>Full results <span class='sm'>· trend-rule entries</span></div>", unsafe_allow_html=True)
+        rows = [[m, f"{bt[m]['stop %']:.1f}%", f"{bt[m]['target %']:.1f}%", f"{bt[m]['timeout %']:.1f}%",
+                 f"{bt[m]['avg stop dist %']:.2f}%", f"{bt[m]['avg ret %']:+.3f}%", f"{bt[m]['max drawdown (pp)']:.1f}"]
+                for m in methods]
+        st.markdown(html_table(["Stop method", "Stop hit", "Target hit", "Timed out", "Avg stop distance", "Avg return / trade",
+                                "Max drawdown (pp)"], rows, hi=3), unsafe_allow_html=True)
+        st.markdown("<div class='sm' style='margin-top:8px'>\"Timed out\" means neither level was hit within the holding period.</div>", unsafe_allow_html=True)
+
+    st.markdown("<div class='sec'>What this does and does not show</div>", unsafe_allow_html=True)
+    g1, g2 = st.columns(2, gap="small")
+    fx, sr = bt["Fixed %"], bt["Support/resistance"]
+    g1.markdown(
+        "<div class='feat' style='min-height:0'><div class='ft'>✅ What it shows</div><div class='fx'>"
+        f"• Volatility-sized stops are hit far less often than fixed 2% stops ({bt['Vol (FFN)']['stop %']:.1f}% vs {fx['stop %']:.1f}%), "
+        f"and the gap holds in calm, middle and wild stocks. A fixed 2% stop is too tight for wild stocks "
+        f"({gc['Fixed %']['wild']:.0f}% stopped out there).<br>"
+        f"• At a similar average stop width, the FFN stops are hit less than support/resistance stops "
+        f"({bt['Vol (FFN)']['stop %']:.1f}% vs {sr['stop %']:.1f}%; width {bt['Vol (FFN)']['avg stop dist %']:.2f}% vs {sr['avg stop dist %']:.2f}%).<br>"
+        f"• The volatility forecast is real: stocks it calls calmer are calmer."
+        "</div></div>", unsafe_allow_html=True)
+    g2.markdown(
+        "<div class='feat' style='min-height:0'><div class='ft'>⚠️ What it does not show</div><div class='fx'>"
+        f"• <b>No profit edge.</b> Average return per trade is about zero for every method "
+        f"({bt['Vol (FFN)']['avg ret %']:+.3f}% for the FFN). Fewer stop-outs is not the same as more profit.<br>"
+        f"• Part of the drop in stop-outs is simply wider stops: {bt['Vol (FFN)']['avg stop dist %']:.2f}% on average vs {fx['avg stop dist %']:.2f}% for fixed. "
+        f"Wider stops also meant bigger drawdowns ({bt['Vol (FFN)']['max drawdown (pp)']:.1f} vs {fx['max drawdown (pp)']:.1f} points) and fewer targets hit.<br>"
+        f"• The FFN matches the simple persistence rule on stop-outs ({bt['Vol (FFN)']['stop %']:.1f}% vs {bt['Vol (persistence)']['stop %']:.1f}%). "
+        "Its edge over persistence is in forecast accuracy, not in this backtest."
+        "</div></div>", unsafe_allow_html=True)
+
+    # ---------------- direction ----------------
+    st.markdown("<div class='sec'>3 · Price direction (the part that does not work)</div>", unsafe_allow_html=True)
+    with st.container(border=True):
+        st.markdown("<i class='cm'></i><div class='h'>Can we predict whether the price goes up in 3 days?</div>", unsafe_allow_html=True)
+        rows = [[v["model"], f"{v['val_acc']*100:.1f}%", f"{v['test_acc']*100:.1f}%", f"{v['val_auc']:.3f}", f"{v['test_auc']:.3f}"]
+                for v in R["direction"]]
+        st.markdown(html_table(["Model", "Val accuracy", "Test accuracy", "Val AUC", "Test AUC"], rows, hi=3), unsafe_allow_html=True)
+        st.markdown("<div class='sm' style='margin-top:8px'>Accuracy near 50% and AUC near 0.5 mean the models do no better than a coin flip. "
+                    "Every model, including the network, landed there. We report it rather than hide it, and it is the reason the network is "
+                    "used for risk sizing and not to pick BUY or SELL. The BUY/SELL call comes from the indicator, trend and LLM agents, "
+                    "which are explanations of the setup, not a proven forecasting edge.</div>", unsafe_allow_html=True)
+
+    # ---------------- limitations ----------------
+    st.markdown("<div class='sec'>Limitations</div>", unsafe_allow_html=True)
+    lim = [("Short window", f"The test covers about {round((pd.Timestamp(sp['test']['end']) - pd.Timestamp(sp['test']['start'])).days / 30.4)} months "
+            "of one market regime. Other regimes may behave differently."),
+           ("Correlated stocks", f"{len(STOCKS)} NSE stocks often move together, so {R['n_trades']:,} trades are fewer independent observations than they look."),
+           ("No costs", "Fees, taxes and slippage are not included. They would lower every return shown."),
+           ("Small groups", "The calm / middle / wild groups hold only 8 or 9 stocks each, so small gaps between bars are noise."),
+           ("Not retrained", "The model was trained on data up to Sep 2025 and is not retrained automatically on the refreshed prices."),
+           ("Education only", "Nothing here is investment advice.")]
+    cols = st.columns(3, gap="small")
+    for i, (t_, x_) in enumerate(lim):
+        cols[i % 3].markdown(feature_card("", t_, x_), unsafe_allow_html=True)
+
+    st.write("")
+    _, mid, _ = st.columns([1, 1.2, 1])
+    mid.button("Open the dashboard →", type="primary", on_click=go_dashboard, key="m_cta", use_container_width=True)
+    st.markdown(f"<div class='foot'>Results generated {R['generated']} from the project's own backtest code "
+                "(<a href='https://github.com/hitesh007-sys/QuantAgent-India' target='_blank'>GitHub</a>). Education only.</div>",
+                unsafe_allow_html=True)
+
+
 def usable(r):
     return bool(r) and not str(r.get("reasoning", "")).startswith("Fallback")
 
@@ -406,10 +644,14 @@ if st.session_state["view"] == "home":
     render_landing()
     st.stop()
 
+if st.session_state["view"] == "model":
+    render_model()
+    st.stop()
+
 # =====================================================================
 # TOP BAR
 # =====================================================================
-c1, c2, c3h, c3 = st.columns([1.6, 2.2, 0.7, 1.9])
+c1, c2, c3h, c3m, c3 = st.columns([1.5, 2.0, 0.7, 0.9, 1.9])
 with c1:
     st.markdown("""
 <div class='brand'>
@@ -423,6 +665,8 @@ with c2:
                  placeholder="Search a stock…")
 with c3h:
     st.button("🏠 Home", on_click=go_home, key="home_btn", use_container_width=True)
+with c3m:
+    st.button("📊 Model", on_click=go_model, key="model_btn", use_container_width=True)
 with c3:
     age = (pd.Timestamp.today().normalize() - LAST_DATE.normalize()).days
     color, label = ("#22c55e", "Data up to date") if age <= 4 else ("#f59e0b", "Delayed data")
