@@ -5,6 +5,16 @@
 **Submitted by:** Group 13  
 **Domain:** Machine Learning & Financial Engineering  
 
+**🔗 Live demo:** https://group13-quantvision.streamlit.app/
+
+### What's new: neural-network risk sizing
+- A small feed-forward network (19 inputs → 32 → 16 → 1) forecasts each stock's price range for the next 3 days. The dashboard uses that forecast to size stop-loss and take-profit.
+- Walk-forward backtest on 3,525 trades: stops were hit in **22.8%** of trades with FFN-sized stops vs **33.6%** with fixed 2% stops. Part of that gain comes from wider stops, and average return per trade stays near zero. We report this openly.
+- Volatility forecast test R² is 0.35, against 0.32 for a simple persistence rule.
+- Price-direction models (logistic regression, XGBoost, the network) showed no edge (about 49% accuracy), so the network is used for risk sizing, not for BUY/SELL calls.
+- The dashboard has a **Model & backtest** page with the full results and limitations.
+- Market data refreshes automatically every weekday through a GitHub Actions workflow.
+
 ---
 
 ## 📌 Project Overview
