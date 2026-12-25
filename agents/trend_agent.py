@@ -70,6 +70,16 @@ def compute_trendlines(ticker_name: str, n_bars: int = 40) -> dict:
     resist_val   = round(float(mr * last_idx + br), 2)
     current_price = round(float(closes[-1]), 2)
 
+    # After a sharp move the fitted lines can end up on the wrong side of the price
+    # (support above it, resistance below it). Fall back to the recent swing low / high.
+    levels_adjusted = False
+    if support_val >= current_price:
+        support_val = round(float(min(lows[-20:].min(), current_price * 0.98)), 2)
+        levels_adjusted = True
+    if resist_val <= current_price:
+        resist_val = round(float(max(highs[-20:].max(), current_price * 1.02)), 2)
+        levels_adjusted = True
+
     near_support  = abs(current_price - support_val) / current_price < 0.02
     near_resist   = abs(current_price - resist_val) / current_price < 0.02
 
@@ -85,7 +95,8 @@ def compute_trendlines(ticker_name: str, n_bars: int = 40) -> dict:
         "current_price":  current_price,
         "near_support":   near_support,
         "near_resistance": near_resist,
-        "converging":     converging
+        "converging":     converging,
+        "levels_adjusted": levels_adjusted
     }
 
 
