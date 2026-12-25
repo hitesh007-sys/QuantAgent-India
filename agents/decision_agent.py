@@ -20,11 +20,13 @@ load_dotenv()
 # =====================
 # SAFE API KEY
 # =====================
-try:
-    import streamlit as st
-    api_key = st.secrets["GROQ_API_KEY"]
-except:
-    api_key = os.getenv("GROQ_API_KEY")
+api_key = os.getenv("GROQ_API_KEY")
+if not api_key:
+    try:
+        import streamlit as st
+        api_key = st.secrets["GROQ_API_KEY"]
+    except Exception:
+        api_key = None
 
 client = Groq(api_key=api_key)
 

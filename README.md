@@ -41,3 +41,12 @@ This project includes a rigorous benchmarking suite (`accuracy_comparison.py`) t
 ```bash
 git clone [https://github.com/YOUR_USERNAME/QuantAgent-India.git](https://github.com/YOUR_USERNAME/QuantAgent-India.git)
 cd QuantAgent-India
+
+## Run with Docker
+
+```bash
+# 1. create a file named .env containing:  GROQ_API_KEY=your-key
+# 2. build and start
+docker compose up --build
+```
+Open http://localhost:8501. The chatbot is the **Ask AI** tab inside the dashboard.

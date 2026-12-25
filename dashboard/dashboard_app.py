@@ -24,6 +24,11 @@ except Exception as e:  # noqa: BLE001
     run_decision_agent = None
     AGENT_ERROR = str(e)
 
+try:
+    from agents.chat_agent import extract_ticker, format_chat_response, HELP_TEXT, WELCOME
+except Exception:  # noqa: BLE001
+    extract_ticker = None
+
 
 UP, DOWN, ACCENT, MUTED = "#22c55e", "#ef4444", "#3b82f6", "#8b98b8"
 
@@ -393,10 +398,12 @@ def groq_diagnose_uncached():
     """Send a tiny request to Groq and return the error text, or None if it works."""
     try:
         from groq import Groq
-        try:
-            key = st.secrets["GROQ_API_KEY"]
-        except Exception:  # noqa: BLE001
-            key = os.getenv("GROQ_API_KEY")
+        key = os.getenv("GROQ_API_KEY")
+        if not key:
+            try:
+                key = st.secrets["GROQ_API_KEY"]
+            except Exception:  # noqa: BLE001
+                key = None
         if not key:
             return "no GROQ_API_KEY found (check .streamlit/secrets.toml)"
         Groq(api_key=key).chat.completions.create(
@@ -887,7 +894,7 @@ with center:
                     f"<div class='sm'>O {last['Open']:,.2f} &nbsp; H {last['High']:,.2f} &nbsp; L {last['Low']:,.2f} &nbsp; "
                     f"C <b style='color:{tone(row['Chg'])}'>{last['Close']:,.2f}</b> &nbsp; "
                     f"<span style='color:{tone(row['Chg'])}'>{row['Chg']:+.2f}%</span></div>", unsafe_allow_html=True)
-        tab_chart, tab_agents, tab_cmp = st.tabs(["📈 Chart", "🧠 Agents", "⚖ Compare"])
+        tab_chart, tab_agents, tab_cmp, tab_chat = st.tabs(["📈 Chart", "🧠 Agents", "⚖ Compare", "💬 Ask AI"])
 
         with tab_chart:
             k1, k2 = st.columns([2.2, 1])
@@ -963,6 +970,32 @@ with center:
                 fig2.update_yaxes(gridcolor="rgba(148,163,184,.12)")
                 st.plotly_chart(fig2, use_container_width=True)
                 st.dataframe(pd.DataFrame(tab).round(2), hide_index=True, use_container_width=True)
+
+        with tab_chat:
+            msgs = st.session_state.setdefault("chat_msgs", [{"role": "assistant", "content": WELCOME if extract_ticker else ""}])
+            if extract_ticker is None or run_decision_agent is None:
+                st.info("The chat needs the Groq API key. Add GROQ_API_KEY in Streamlit Secrets or your .env file.")
+            else:
+                st.caption(f"You are viewing {ticker}. Ask in plain English, e.g. \"Should I buy {ticker}?\" "
+                           f"or \"What about this stock?\". Uses the method chosen in the AI analysis panel.")
+                box = st.container(height=470)
+                q = st.chat_input("Ask about any of the 25 stocks...", key="chat_q")
+                if q:
+                    msgs.append({"role": "user", "content": q})
+                    with st.spinner("The agents are working, this takes about 20 seconds..."):
+                        try:
+                            tk = extract_ticker(q, default_ticker=ticker)
+                            if tk is None:
+                                reply = HELP_TEXT
+                            else:
+                                reply = format_chat_response(run_decision_agent(tk, risk_method=method))
+                        except Exception as ex:  # noqa: BLE001
+                            reply = f"Sorry, something went wrong: {ex}"
+                    msgs.append({"role": "assistant", "content": reply})
+                with box:
+                    for m in msgs:
+                        with st.chat_message(m["role"]):
+                            st.markdown(m["content"], unsafe_allow_html=True)
 
 # =====================================================================
 # BOTTOM: heatmap | movers | FFN volatility outlook
