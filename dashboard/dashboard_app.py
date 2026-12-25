@@ -550,7 +550,7 @@ def render_model():
     st.markdown("<div class='sec'>2 · Backtest: do volatility-sized stops help?</div>", unsafe_allow_html=True)
     st.markdown(f"<div class='lead' style='max-width:900px'>We replayed {R['n_trades']:,} trades across the {len(STOCKS)} stocks and "
                 f"compared four ways to set the stop-loss. Entries use the same simple trend rule for every method, so only the exit "
-                f"changes.</div>", unsafe_allow_html=True)
+                f"changes. The support/resistance method uses corrected levels (support below the price, resistance above it).</div>", unsafe_allow_html=True)
     methods = list(bt)
     b1, b2 = st.columns([1, 1], gap="small")
     with b1:
@@ -589,18 +589,21 @@ def render_model():
         f"• Volatility-sized stops are hit far less often than fixed 2% stops ({bt['Vol (FFN)']['stop %']:.1f}% vs {fx['stop %']:.1f}%), "
         f"and the gap holds in calm, middle and wild stocks. A fixed 2% stop is too tight for wild stocks "
         f"({gc['Fixed %']['wild']:.0f}% stopped out there).<br>"
-        f"• At a similar average stop width, the FFN stops are hit less than support/resistance stops "
-        f"({bt['Vol (FFN)']['stop %']:.1f}% vs {sr['stop %']:.1f}%; width {bt['Vol (FFN)']['avg stop dist %']:.2f}% vs {sr['avg stop dist %']:.2f}%).<br>"
-        f"• The volatility forecast is real: stocks it calls calmer are calmer."
+        f"• The volatility forecast is real: stocks it calls calmer are calmer, and the network beats the naive "
+        f"\"last 10 days\" rule on accuracy (R² {ffn_v['test_r2']:.2f} vs {per_v['test_r2']:.2f}).<br>"
+        f"• Stop distance matters more than the method: every stop that adapts to the stock does better than a one-size-fits-all 2%."
         "</div></div>", unsafe_allow_html=True)
     g2.markdown(
         "<div class='feat' style='min-height:0'><div class='ft'>⚠️ What it does not show</div><div class='fx'>"
         f"• <b>No profit edge.</b> Average return per trade is about zero for every method "
         f"({bt['Vol (FFN)']['avg ret %']:+.3f}% for the FFN). Fewer stop-outs is not the same as more profit.<br>"
-        f"• Part of the drop in stop-outs is simply wider stops: {bt['Vol (FFN)']['avg stop dist %']:.2f}% on average vs {fx['avg stop dist %']:.2f}% for fixed. "
-        f"Wider stops also meant bigger drawdowns ({bt['Vol (FFN)']['max drawdown (pp)']:.1f} vs {fx['max drawdown (pp)']:.1f} points) and fewer targets hit.<br>"
-        f"• The FFN matches the simple persistence rule on stop-outs ({bt['Vol (FFN)']['stop %']:.1f}% vs {bt['Vol (persistence)']['stop %']:.1f}%). "
-        "Its edge over persistence is in forecast accuracy, not in this backtest."
+        f"• <b>The FFN does not beat support/resistance stops.</b> With corrected levels, S/R stops are hit less often "
+        f"({sr['stop %']:.1f}% vs {bt['Vol (FFN)']['stop %']:.1f}%) and reach their target more often "
+        f"({sr['target %']:.1f}% vs {bt['Vol (FFN)']['target %']:.1f}%), but they are wider "
+        f"({sr['avg stop dist %']:.2f}% vs {bt['Vol (FFN)']['avg stop dist %']:.2f}%). The FFN's advantage here is a tighter, more consistent stop, not fewer hits.<br>"
+        f"• Part of the drop in stop-outs vs fixed is simply wider stops ({bt['Vol (FFN)']['avg stop dist %']:.2f}% vs {fx['avg stop dist %']:.2f}%), "
+        f"which also meant bigger drawdowns ({bt['Vol (FFN)']['max drawdown (pp)']:.1f} vs {fx['max drawdown (pp)']:.1f} points).<br>"
+        f"• The FFN matches the simple persistence rule on stop-outs ({bt['Vol (FFN)']['stop %']:.1f}% vs {bt['Vol (persistence)']['stop %']:.1f}%)."
         "</div></div>", unsafe_allow_html=True)
 
     # ---------------- direction ----------------

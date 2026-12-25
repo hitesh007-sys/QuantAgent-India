@@ -85,7 +85,14 @@ def trend_levels(df, i):
     mr, br = np.polyfit(x, w["High"].values, 1)
     ms, bs = np.polyfit(x, w["Low"].values, 1)
     last = len(w) - 1
-    return float(ms * last + bs), float(mr * last + br), (mr + ms) / 2
+    support, resistance = float(ms * last + bs), float(mr * last + br)
+    # same fallback as agents/trend_agent.py: keep support below and resistance above the price
+    price = float(w["Close"].values[-1])
+    if support >= price:
+        support = float(min(w["Low"].values[-20:].min(), price * 0.98))
+    if resistance <= price:
+        resistance = float(max(w["High"].values[-20:].max(), price * 1.02))
+    return support, resistance, (mr + ms) / 2
 
 
 # --------------------------------------------------------------------------- #
